@@ -301,7 +301,7 @@
           <li>
             <strong>Phase 3 (Transformer):</strong> A roster-conditioned
             temporal transformer that processes each team's full season history
-            with player-level attention. ~27M parameters, captures game-to-game
+            with player-level attention. ~25M parameters, captures game-to-game
             dynamics and roster interactions.
           </li>
         </ul>
@@ -489,7 +489,14 @@ python start_app.py --port 5001</code></pre>
         <p>
           The deep learning models (<strong>Phase5</strong> and
           <strong>Phase3</strong>) are not included due to size. To use them,
-          train your own using the scripts in <code>scripts/</code>. Training them
+          train your own using the scripts in <code>scripts/</code>. For Phase3, run
+          <code>python scripts/train_phase2.py --config configs/transformer/phase3.yaml</code>
+          (CUDA GPU required), then copy <code>best.pt</code> and <code>config.yaml</code>
+          from its checkpoint directory to <code>models/phase3/model.pt</code> and
+          <code>models/phase3/config.yaml</code>. Keep
+          <code>data/phase3_cache/player_mapping.json</code> afterwards: the model's
+          player embeddings follow it, and a cache rebuilt from scratch renumbers
+          players. Training them
           needs the full historical database (every season since 2001-02 plus
           the training-only tables such as RAPM and lineups); the starter
           database has two seasons and none of those tables. To retrain

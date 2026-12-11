@@ -54,7 +54,7 @@ The system runs multiple prediction engines, each taking a different approach to
 
 - **Phase 5 (Hierarchical)**: A 4-level neural architecture that models basketball from the ground up — individual player abilities (L1, Kalman filter), player synergy (L2, GATv2), team effects (L3), and game-level matchup prediction (L4). ~1.4M parameters, trained on play-by-play and box score data.
 
-- **Phase 3 (Transformer)**: A roster-conditioned temporal transformer that processes each team's full season history with player-level attention. ~27M parameters, captures game-to-game dynamics and roster interactions.
+- **Phase 3 (Transformer)**: A roster-conditioned temporal transformer that processes each team's full season history with player-level attention. ~25M parameters, captures game-to-game dynamics and roster interactions.
 
 ### Traditional ML Models
 
@@ -150,7 +150,7 @@ The repository includes trained models for four predictors that work out of the 
 
 Linear, Tree, and MLP are combined by the **Ensemble** predictor (equal-weight average), along with Phase5 and Phase3 when their models are present.
 
-The deep learning models (**Phase5** and **Phase3**) are not included due to size. To use them, train your own using the scripts in `scripts/`. Training them needs the full historical database (every season since 2001-02 plus the training-only tables such as RAPM and lineups); the starter database has two seasons and none of those tables. To retrain the legacy models on updated data:
+The deep learning models (**Phase5** and **Phase3**) are not included due to size. To use them, train your own using the scripts in `scripts/`. For Phase3, run `python scripts/train_phase2.py --config configs/transformer/phase3.yaml` (CUDA GPU required), then copy `best.pt` and `config.yaml` from its checkpoint directory to `models/phase3/model.pt` and `models/phase3/config.yaml`. Keep `data/phase3_cache/player_mapping.json` afterwards: the model's player embeddings follow it, and a cache rebuilt from scratch renumbers players. Training them needs the full historical database (every season since 2001-02 plus the training-only tables such as RAPM and lineups); the starter database has two seasons and none of those tables. To retrain the legacy models on updated data:
 
 ```bash
 python scripts/train_legacy_models.py --cutoff-date 2026-03-31

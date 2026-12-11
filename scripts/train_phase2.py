@@ -3,17 +3,14 @@
 Training Script for Phase 2 NBA Transformer Model.
 
 Usage:
-    # Build cache first (run once):
-    python -m src.transformer.phase2.cache_builder
-
-    # Train with config:
-    python scripts/train_phase2.py --config configs/transformer/phase2_baseline.yaml
+    # Train with config (CUDA GPU required; builds the config's cache_dir on first run if missing):
+    python scripts/train_phase2.py --config configs/transformer/phase3.yaml
 
     # Quick smoke test:
     python scripts/train_phase2.py --quick-test
 
     # Resume from checkpoint:
-    python scripts/train_phase2.py --config configs/transformer/phase2_baseline.yaml --resume best.pt
+    python scripts/train_phase2.py --config configs/transformer/phase3.yaml --resume best.pt
 """
 
 import argparse
@@ -325,6 +322,12 @@ def main():
         config.training.device = args.device
     if args.seed is not None:
         config.training.seed = args.seed
+
+    if not torch.cuda.is_available():
+        parser.error(
+            "Phase 3 training needs a CUDA GPU: on CPU an epoch takes ~10 hours "
+            "and the run is unsupported."
+        )
 
     # Seed
     torch.manual_seed(config.training.seed)

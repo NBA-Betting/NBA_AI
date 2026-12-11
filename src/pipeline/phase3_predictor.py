@@ -2,15 +2,11 @@
 Phase 3 Transformer Predictor: roster-temporal graph model inference pipeline.
 
 Implements the BasePredictor interface for the Phase 3 Exp 5 transformer model
-(~42M params). For each game: loads the cache, builds full-season context
-sequences for both teams, runs the model forward pass, and returns spread/win/total
-predictions.
+(~25M params; training config: configs/transformer/phase3.yaml). For each game:
+loads the cache, builds full-season context sequences for both teams, runs the
+model forward pass, and returns spread/win/total predictions.
 
 The model is lazy-loaded on first prediction call to avoid startup cost.
-
-Checkpoint priority:
-    1. Exp 5b slim (sigma-capped) if available
-    2. Exp 5 (original roster-temporal) as fallback
 
 Usage:
     from src.pipeline.phase3_predictor import Phase3Predictor
