@@ -361,7 +361,7 @@
         <ul>
           <li>Python 3.11+</li>
           <li>PyTorch (required for MLP predictor; optional for others)</li>
-          <li>~2GB disk space (starter database expands to ~1.6GB)</li>
+          <li>~3GB disk space (starter database expands to ~2GB; the full training database needs ~30GB)</li>
         </ul>
 
         <h3>1. Install</h3>
@@ -395,6 +395,15 @@ cp .env.example .env</code></pre>
           play-by-play, betting lines, injury reports, and predictions from all
           models. The <code>.env</code> file is already configured to use it.
         </p>
+
+        <p>
+          To train Phase5 or Phase3, download <code>NBA_AI_full.sqlite.gz</code>
+          from the same release instead (~1.6GB; ~28GB extracted). It holds every
+          season since 1999-2000 plus the training-only tables. Extract it and set
+          <code>DATABASE_PATH=data/NBA_AI_full.sqlite</code> in <code>.env</code>:
+        </p>
+
+        <pre><code>python -c "import gzip, shutil; shutil.copyfileobj(gzip.open('NBA_AI_full.sqlite.gz','rb'), open('data/NBA_AI_full.sqlite','wb'))"</code></pre>
 
         <h3>3. Run the Web App</h3>
 
@@ -489,19 +498,29 @@ python start_app.py --port 5001</code></pre>
         <p>
           The deep learning models (<strong>Phase5</strong> and
           <strong>Phase3</strong>) are not included due to size. To use them,
-          train your own using the scripts in <code>scripts/</code>. For Phase3, run
-          <code>python scripts/train_phase2.py --config configs/transformer/phase3.yaml</code>
-          (CUDA GPU required), then copy <code>best.pt</code> and <code>config.yaml</code>
-          from its checkpoint directory to <code>models/phase3/model.pt</code> and
-          <code>models/phase3/config.yaml</code>. Keep
-          <code>data/phase3_cache/player_mapping.json</code> afterwards: the model's
-          player embeddings follow it, and a cache rebuilt from scratch renumbers
-          players. Training them
-          needs the full historical database (every season since 2001-02 plus
-          the training-only tables such as RAPM and lineups); the starter
-          database has two seasons and none of those tables. To retrain
-          the legacy models on updated data:
+          train your own with the full database from step 2:
         </p>
+
+        <ul>
+          <li>
+            <strong>Phase5</strong>: the <code>train_phase5_*</code>,
+            <code>extract_l1_vectors</code> and <code>build_phase5_cache</code>
+            scripts in <code>scripts/</code>, then
+            <code>scripts/promote_phase5.py</code>.
+          </li>
+          <li>
+            <strong>Phase3</strong>:
+            <code>python scripts/train_phase2.py --config configs/transformer/phase3.yaml</code>
+            (CUDA GPU required), then copy <code>best.pt</code> and
+            <code>config.yaml</code> from its checkpoint directory to
+            <code>models/phase3/model.pt</code> and
+            <code>models/phase3/config.yaml</code>. Keep
+            <code>data/phase3_cache/player_mapping.json</code> afterwards: the
+            model's player embeddings follow it.
+          </li>
+        </ul>
+
+        <p>To retrain the legacy models on updated data:</p>
 
         <pre><code>python scripts/train_legacy_models.py --cutoff-date 2026-03-31</code></pre>
       </div>

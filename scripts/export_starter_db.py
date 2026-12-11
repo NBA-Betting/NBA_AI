@@ -24,6 +24,10 @@ Output: data/NBA_AI_starter.sqlite.gz (~100-200 MB compressed)
 Usage:
     python scripts/export_starter_db.py                  # current + previous season
     python scripts/export_starter_db.py --season 2025-2026 --no-compress
+
+The full database (NBA_AI_full.sqlite.gz, for training) is a plain snapshot:
+    sqlite3 data/NBA_AI_full.sqlite "VACUUM INTO 'data/NBA_AI_full_export.sqlite'"
+    pigz -9 -c data/NBA_AI_full_export.sqlite > NBA_AI_full.sqlite.gz  # or gzip -9
 """
 
 import argparse
@@ -114,6 +118,9 @@ def export_starter_db(
         "Predictions": f"SELECT * FROM Predictions WHERE {game_id_filter}",
         "InjuryReports": f"SELECT * FROM InjuryReports WHERE season IN ({season_list})",
         "InjuryCache": f"SELECT * FROM InjuryCache WHERE report_date >= '{season_start}'",
+        "InjuryReportHistory": f"SELECT * FROM InjuryReportHistory WHERE game_date >= '{season_start}'",
+        "InjuryReportSubmissions": f"SELECT * FROM InjuryReportSubmissions WHERE game_date >= '{season_start}'",
+        "PredictionLog": f"SELECT * FROM PredictionLog WHERE {game_id_filter}",
     }
 
     reference_tables = [
