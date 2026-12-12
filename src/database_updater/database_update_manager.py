@@ -1183,6 +1183,10 @@ def get_games_needing_game_state_update(season, db_path=DB_PATH):
                           SELECT 1 FROM GameStates gs 
                           WHERE gs.game_id = Games.game_id AND gs.is_final_state = 1
                       ))
+
+                  -- Case 4: Completed game not yet finalized (e.g. its refetch was
+                  -- rejected as shorter, so nothing else re-checks it)
+                  OR (status = 3 AND game_data_finalized = 0)
               )
             ORDER BY date_time_utc;
         """,

@@ -88,6 +88,12 @@ def fetch_game_data(
                 x[sort_key],
             ),
         )
+        # The key becomes play_id; a feed that repeats one (the live feed gave
+        # two actions orderNumber 1 in 0022600045) can't be stored, so treat it
+        # as unusable and let the other feed serve the game
+        keys = [a[sort_key] for a in actions_sorted]
+        if len(keys) != len(set(keys)):
+            raise ValueError(f"{source} feed repeats {sort_key} values")
         return actions_sorted
 
     try:

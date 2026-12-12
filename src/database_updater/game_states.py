@@ -45,6 +45,12 @@ DB_PATH = config["database"]["path"]
 
 
 @log_execution_time(average_over="games_info")
+def _at_period_end(row):
+    """A period-end action, or any action logged at 0:00 (feeds can add an
+    instant-replay row after the period end, as in 0022600045)."""
+    return row.get("subType") == "end" or row.get("clock", "").startswith("PT00M00")
+
+
 def create_game_states(games_info):
     """
     Create a dictionary of game states from play-by-play logs for multiple games.
@@ -148,7 +154,7 @@ def create_game_states(games_info):
 
                     # Only mark as final if this is the last play AND it's a 'Game End'
                     # action, or the game is already known to be complete and the feed
-                    # ends with a Q4+ period-end action (stats endpoint omits game/end).
+                    # ends at a Q4+ period end (stats endpoint omits game/end).
                     # This prevents marking in-progress games as final.
                     is_final = i == len(logs) - 1 and (
                         (
@@ -157,7 +163,7 @@ def create_game_states(games_info):
                         )
                         or (
                             game_is_complete
-                            and row.get("subType") == "end"
+                            and _at_period_end(row)
                             and int(row.get("period", 1)) >= 4
                             # tied: overtime rows not in the feed yet
                             and row.get("scoreHome") != row.get("scoreAway")
@@ -244,7 +250,7 @@ def create_game_states(games_info):
                                 )
                                 or (
                                     game_is_complete
-                                    and row.get("subType") == "end"
+                                    and _at_period_end(row)
                                     and int(row.get("period", 1)) >= 4
                                     # tied: overtime rows not in the feed yet
                                     and current_home_score != current_away_score
