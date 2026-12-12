@@ -13,7 +13,7 @@ NBA API, but some tables cannot be reconstructed if lost:
 - PipelineRuns: run history/audit trail.
 
 Retention: the newest 8 backups (two months of weekly runs). Longer-term
-history lives in the single full-DB backup taken at a season boundary.
+history lives in the single full-DB backup (scripts/backup_full_db.py, monthly).
 
 Usage:
     python scripts/backup_precious_tables.py [--db PATH] [--outdir PATH]
