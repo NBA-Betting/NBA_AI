@@ -169,4 +169,4 @@ python scripts/train_legacy_models.py --cutoff-date 2026-03-31
 
 ---
 
-*This is a personal side project provided "as is" with no guarantees of quality, functionality, or ongoing maintenance.*
+*This is a personal side project provided "as is" with no guarantees of quality, functionality, or ongoing maintenance. Nothing here is betting advice. The MIT license covers the code only; game and betting data come from NBA.com, ESPN and Covers, belong to them, and are shared for personal, non-commercial research.*
