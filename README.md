@@ -79,7 +79,7 @@ Models are scored on accuracy against Vegas on the same games: spread MAE compar
 ### Requirements
 
 - Python 3.11+
-- PyTorch (required for MLP predictor; optional for others)
+- PyTorch (needed for MLP, Phase5 and Phase3; optional otherwise)
 - ~3GB disk space (starter database expands to ~2GB; the full training database needs ~30GB)
 
 ### 1. Install
