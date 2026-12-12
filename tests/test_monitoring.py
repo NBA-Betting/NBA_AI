@@ -1,12 +1,9 @@
-"""Daily alerting (scripts/daily_health_alert.py) and the weekly backup of
-irreplaceable tables (scripts/backup_precious_tables.py)."""
+"""Daily alerting (scripts/daily_health_alert.py)."""
 
-import gzip
 import importlib.util
 import os
 import sqlite3
 import time
-from datetime import date, timedelta
 
 import pytest
 
@@ -19,7 +16,6 @@ def load_script(name):
 
 
 alert = load_script("daily_health_alert")
-backup = load_script("backup_precious_tables")
 
 
 # ---------------------------------------------------------------------------
@@ -109,52 +105,11 @@ def test_run_still_in_progress_is_checked_again_later(runs_db):
 
 def test_stale_or_missing_backups_alert(tmp_path, monkeypatch):
     monkeypatch.setattr(alert, "BACKUP_DIR", tmp_path)
-    assert "no precious-table backups" in alert.backup_alerts()[0]
+    assert "no full-DB backup" in alert.backup_alerts()[0]
 
-    latest = tmp_path / "precious_20261001.sqlite.gz"
+    latest = tmp_path / "NBA_AI_full_backup_20261001.sqlite"
     latest.write_bytes(b"")
     assert alert.backup_alerts() == []
-    nine_days_ago = time.time() - 9 * 86400
-    os.utime(latest, (nine_days_ago, nine_days_ago))
+    old = time.time() - 36 * 86400
+    os.utime(latest, (old, old))
     assert "days old" in alert.backup_alerts()[0]
-
-
-@pytest.fixture
-def source_db(tmp_path):
-    path = tmp_path / "source.sqlite"
-    with sqlite3.connect(path) as conn:
-        for table in backup.PRECIOUS_TABLES:
-            conn.execute(f"CREATE TABLE {table} (x INTEGER)")
-            conn.execute(f"INSERT INTO {table} VALUES (1), (2)")
-    return str(path)
-
-
-def test_backup_survives_a_crashed_run(source_db, tmp_path):
-    outdir = tmp_path / "daily"
-    outdir.mkdir()
-    stamp = time.strftime("%Y%m%d")
-    # What a run that died midway leaves behind
-    with sqlite3.connect(outdir / f"precious_{stamp}.sqlite") as conn:
-        conn.execute("CREATE TABLE Predictions (x INTEGER)")
-
-    gz = backup.backup(source_db, outdir)
-
-    restored = tmp_path / "restored.sqlite"
-    restored.write_bytes(gzip.decompress(gz.read_bytes()))
-    with sqlite3.connect(restored) as conn:
-        for table in backup.PRECIOUS_TABLES:
-            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 2
-
-
-def test_rotation_keeps_newest_backups(tmp_path):
-    # Weekly (Sunday) backups, Aug 2 .. Oct 11, after older daily ones
-    days = ["20260731"] + [
-        (date(2026, 8, 2) + timedelta(weeks=w)).strftime("%Y%m%d") for w in range(11)
-    ]
-    for day in days:
-        (tmp_path / f"precious_{day}.sqlite.gz").write_bytes(b"")
-
-    backup.rotate(tmp_path)
-
-    kept = sorted(p.name[9:17] for p in tmp_path.glob("precious_*.sqlite.gz"))
-    assert kept == sorted(days)[-backup.KEEP:]

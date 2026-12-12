@@ -150,16 +150,16 @@ def _changed(prev_actual, curr_actual) -> bool:
 
 # A run still marked running after this long crashed or hung
 RUN_STUCK_AFTER = timedelta(hours=3)
-# Newest precious-table backup (scripts/backup_precious_tables.py, weekly)
-BACKUP_DIR = PROJECT_ROOT / "data" / "backups" / "daily"
-BACKUP_MAX_AGE = timedelta(days=8)
+# The full-DB backup (scripts/backup_full_db.py, monthly)
+BACKUP_DIR = PROJECT_ROOT / "data" / "backups"
+BACKUP_MAX_AGE = timedelta(days=35)
 
 
 def backup_alerts() -> list[str]:
-    """Alert if the weekly backup of irreplaceable tables has stopped."""
-    backups = sorted(BACKUP_DIR.glob("precious_*.sqlite.gz"))
+    """Alert if the monthly full-DB backup has stopped."""
+    backups = sorted(BACKUP_DIR.glob("NBA_AI_full_backup_*.sqlite"))
     if not backups:
-        return ["[CRITICAL] backups: no precious-table backups found"]
+        return ["[CRITICAL] backups: no full-DB backup found"]
     age = datetime.now() - datetime.fromtimestamp(backups[-1].stat().st_mtime)
     if age > BACKUP_MAX_AGE:
         return [f"[CRITICAL] backups: newest is {backups[-1].name}, {age.days} days old"]
