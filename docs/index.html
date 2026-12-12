@@ -511,7 +511,7 @@ python start_app.py --port 5001</code></pre>
           <li>
             <strong>Phase3</strong>:
             <code>python scripts/train_phase2.py --config configs/transformer/phase3.yaml</code>
-            (CUDA GPU required), then copy <code>best.pt</code> and
+            (CUDA GPU; CPU is unsupported), then copy <code>best.pt</code> and
             <code>config.yaml</code> from its checkpoint directory to
             <code>models/phase3/model.pt</code> and
             <code>models/phase3/config.yaml</code>. Keep

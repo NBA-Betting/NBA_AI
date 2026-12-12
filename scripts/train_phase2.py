@@ -3,7 +3,7 @@
 Training Script for Phase 2 NBA Transformer Model.
 
 Usage:
-    # Train with config (CUDA GPU required; builds the config's cache_dir on first run if missing):
+    # Train with config (CUDA GPU; CPU is unsupported. Builds the config's cache_dir on first run if missing):
     python scripts/train_phase2.py --config configs/transformer/phase3.yaml
 
     # Quick smoke test:
@@ -323,10 +323,9 @@ def main():
     if args.seed is not None:
         config.training.seed = args.seed
 
-    if not torch.cuda.is_available():
-        parser.error(
-            "Phase 3 training needs a CUDA GPU: on CPU an epoch takes ~10 hours "
-            "and the run is unsupported."
+    if not torch.cuda.is_available() or config.training.device == "cpu":
+        logger.warning(
+            "Training on CPU is unsupported: an epoch takes ~10 hours. Use a CUDA GPU."
         )
 
     # Seed

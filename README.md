@@ -159,7 +159,7 @@ Linear, Tree, and MLP are combined by the **Ensemble** predictor (equal-weight a
 The deep learning models (**Phase5** and **Phase3**) are not included due to size. To use them, train your own with the full database from step 2:
 
 - **Phase5**: the `train_phase5_*`, `extract_l1_vectors` and `build_phase5_cache` scripts in `scripts/`, then `scripts/promote_phase5.py`.
-- **Phase3**: `python scripts/train_phase2.py --config configs/transformer/phase3.yaml` (CUDA GPU required), then copy `best.pt` and `config.yaml` from its checkpoint directory to `models/phase3/model.pt` and `models/phase3/config.yaml`. Keep `data/phase3_cache/player_mapping.json` afterwards: the model's player embeddings follow it.
+- **Phase3**: `python scripts/train_phase2.py --config configs/transformer/phase3.yaml` (CUDA GPU; CPU is unsupported), then copy `best.pt` and `config.yaml` from its checkpoint directory to `models/phase3/model.pt` and `models/phase3/config.yaml`. Keep `data/phase3_cache/player_mapping.json` afterwards: the model's player embeddings follow it.
 
 To retrain the legacy models on updated data:
 
