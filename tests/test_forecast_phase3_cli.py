@@ -1,3 +1,12 @@
+"""Phase 3 CLI checks with stubbed training and database access.
+
+In a clean archive, point DATABASE_PATH at an existing empty file in a fresh
+system temp directory and set PYTHON_DOTENV_DISABLED=1 before invoking pytest.
+The app validates the path at import time; these tests never query the file.
+Select ``-k configured_defaults`` for the config abbreviation RED/GREEN
+check, or run this whole file for the final focused suite.
+"""
+
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,9 +138,10 @@ def test_invalid_epochs_exit_without_touching_run_or_defaults(monkeypatch, tmp_p
     assert {p.name: p.read_bytes() for p in run.default_cache.iterdir()} == {"game_features.pt": b"active cache"}
 
 
-def test_configured_defaults_are_preserved(monkeypatch, capsys, isolated_training):
+@pytest.mark.parametrize("option", ["--config", "--c"], ids=["full-option", "abbreviation"])
+def test_configured_defaults_are_preserved(monkeypatch, capsys, isolated_training, option):
     run = isolated_training
-    assert invoke(monkeypatch, "--config", run.config_path) == 0
+    assert invoke(monkeypatch, option, run.config_path) == 0
     assert capsys.readouterr() == (RESULTS, "")
     resolved = cli.Phase2ExperimentConfig.from_yaml(str(run.default_output / "config.yaml"))
     assert resolved.to_dict() == run.config.to_dict()
@@ -154,6 +164,13 @@ def test_resume_uses_the_existing_experiment_directory(monkeypatch, capsys, isol
     assert capsys.readouterr() == (RESULTS, "")
     assert run.epochs[0] == saved_epoch
     assert (run.default_output / "best.pt").read_bytes() == b"active model"
+
+
+def test_experiment_name_abbreviation(monkeypatch, capsys, isolated_training):
+    assert invoke(monkeypatch, "--e", "custom", "--quick-test") == 0
+    assert capsys.readouterr() == (RESULTS, "")
+    resolved = cli.Phase2ExperimentConfig.from_yaml("checkpoints/phase2/custom/config.yaml")
+    assert resolved.training.experiment_name == "custom"
 
 
 def test_quick_test_defaults_are_preserved(monkeypatch, capsys, isolated_training):

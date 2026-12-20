@@ -294,7 +294,8 @@ def positive_epochs(value: str) -> int:
 def main():
     parser = argparse.ArgumentParser(description="Train Phase 2 NBA Transformer")
 
-    parser.add_argument("--config", type=str, default=None, help="Path to YAML config")
+    # Keep the former unique abbreviation after adding --cache-dir.
+    parser.add_argument("--config", "--c", type=str, default=None, help="Path to YAML config")
     parser.add_argument("--quick-test", action="store_true", help="Quick smoke test")
     parser.add_argument(
         "--resume", type=str, default=None, help="Checkpoint filename to resume from"
@@ -305,7 +306,8 @@ def main():
         default=None,
         help="Path to pre-trained transferable_weights.pt",
     )
-    parser.add_argument("--experiment-name", type=str, default=None)
+    # Keep the former unique abbreviation after adding --epochs.
+    parser.add_argument("--experiment-name", "--e", type=str, default=None)
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument(
         "--log-level",
