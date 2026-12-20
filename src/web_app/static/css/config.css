@@ -1,0 +1,60 @@
+.config-layout {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+    gap: 1rem;
+}
+.config-menu {
+    align-self: start;
+    display: grid;
+    gap: .25rem;
+}
+.config-menu .active {
+    background: #e7f1ff;
+    color: #084298;
+    font-weight: 600;
+}
+.config-content {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.config-content :focus-visible,
+.config-menu :focus-visible {
+    outline: 2px solid #084298;
+    outline-offset: 2px;
+}
+.config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: .75rem;
+}
+.config-date { max-width: 15rem; }
+.config-stages {
+    list-style: none;
+    padding-left: 0;
+    counter-reset: stage;
+}
+.config-stage { margin-bottom: 1rem; }
+.config-stage h3::before {
+    counter-increment: stage;
+    content: counter(stage) ". ";
+}
+.config-spinner {
+    display: inline-block;
+    height: 1em;
+    width: 1em;
+    margin-right: .25rem;
+    vertical-align: -.125em;
+    border: .15em solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: config-spin .8s linear infinite;
+}
+#config [hidden], #config-status:empty, #config-error:empty { display: none !important; }
+@keyframes config-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .config-spinner { animation: none; }
+}
+@media (max-width: 42rem) {
+    .config-layout { grid-template-columns: minmax(0, 1fr); }
+    .config-menu { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+}

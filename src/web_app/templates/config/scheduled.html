@@ -1,6 +1,24 @@
 <section id="config-scheduled" class="card" aria-labelledby="config-scheduled-title">
     <div class="card-body">
         <h2 id="config-scheduled-title" class="h4">Scheduled</h2>
-        <p class="mb-0">Plan automatic data refreshes. Scheduling controls are not available here yet.</p>
+        <p>Run automatic data updates even when your browser is closed. The NBA AI backend must stay running (recommended for servers).</p>
+        <p>All schedule dates and times are in Eastern Time (ET).</p>
+        <form id="config-schedule-form">
+            <fieldset id="config-schedule-fields" disabled>
+                <legend id="config-schedule-mode" class="h5">New schedule</legend>
+                <div class="config-grid mb-3">
+                    <label>First date (ET)<input class="form-control" type="date" name="date" required></label>
+                    <label>Time (ET)<input class="form-control" type="time" name="time" required></label>
+                    <label>Repeat<select class="form-select" name="frequency">
+                        <option value="once">Once</option><option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+                    </select></label>
+                </div>
+                <button class="btn btn-primary" type="submit">Save schedule</button>
+                <button id="config-schedule-cancel" class="btn btn-outline-secondary" type="button" hidden>Cancel edit</button>
+            </fieldset>
+        </form>
+        <h3 class="h5 mt-4">Saved schedules</h3>
+        <div id="config-schedules">Loading schedules…</div>
     </div>
 </section>

@@ -45,13 +45,12 @@ def test_forecast_page_registration_and_nav(app):
     assert client.post("/forecast").status_code == 405
 
 
-@pytest.mark.parametrize("path", ["/forecast", "/config?section=forecast"])
-def test_forecast_page_exposes_accessible_sections_and_serves_assets(app, path):
+def test_forecast_page_exposes_accessible_sections_and_serves_assets(app):
     from src.web_app.forecast import forecast_bp
 
     app.register_blueprint(forecast_bp)
     client = app.test_client()
-    response = client.get(path)
+    response = client.get("/forecast")
     assert response.status_code == 200
     page = response.get_data(as_text=True)
     for fragment in (
@@ -68,12 +67,11 @@ def test_forecast_page_exposes_accessible_sections_and_serves_assets(app, path):
         assert client.get(asset).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/forecast", "/config?section=forecast"])
-def test_upcoming_results_and_generation_precede_collapsed_management(app, path):
+def test_upcoming_results_and_generation_precede_collapsed_management(app):
     from src.web_app.forecast import forecast_bp
 
     app.register_blueprint(forecast_bp)
-    response = app.test_client().get(path, environ_overrides={"SCRIPT_NAME": "/nba"})
+    response = app.test_client().get("/forecast", environ_overrides={"SCRIPT_NAME": "/nba"})
     assert response.status_code == 200
     page = response.get_data(as_text=True)
     assert 'data-upcoming-url="/nba/api/forecast/upcoming?season=Current"' in page

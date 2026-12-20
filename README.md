@@ -121,21 +121,25 @@ python start_app.py --port 5001
 
 Visit `http://localhost:5000` to view games and predictions. The dashboard is at `/dashboard`.
 
-### Forecast jobs
+### Config
 
-Open **Forecast** at `/forecast` to see the upcoming slate and each published model’s win probabilities. Forecast covers the rest of today and the following six dates in Eastern Time, for the current season by default. Started, postponed and preseason games are excluded. For legacy models, Forecast can build provisional inputs from completed games when a future matchup has no saved features. It does not finalize those inputs. A scheduled game can still appear without a prediction if usable history is missing; missing inputs are not presented as equal odds.
+Open **Config** at `/config` to manage three workflows:
 
-In the model management section, train a model and then select its successful job and confirm **Activate training run** to publish it. Training writes artifacts to `.forecast_jobs/`, not over the existing models. Select **Generate predictions** to use the published run(s). After publishing a replacement, results from the previous run are not displayed as if they came from the replacement. Publishing and generating remain separate steps. Games and Dashboard still use their existing predictor configuration; the standalone daily pipeline keeps its today-only window.
+- **Update Data** refreshes the information used by the predictors without publishing predictions. The page shows the last successful update, elapsed time, and execution history.
+- **Scheduled** saves one-time, daily, weekly, or monthly updates in Eastern Time. The NBA AI backend must be running; the browser can be closed. When the backend returns after downtime it can run the most recent missed occurrence per schedule, not an entire backlog. Manual and scheduled updates share one active update slot.
+- **Forecast** prepares the historical split, trains the selected models, and shows their recorded validation metrics. Baseline uses scoring averages and needs no training. Generate a private draft for the next seven Eastern dates (including today), then review it and explicitly choose **Publish predictions**. Started or postponed games and preseason games are excluded. Publication keeps pre-tip history and makes the results available to the app views configured for that predictor. Publishing a draft does not activate a model bundle for other workflows.
 
-The catalog explains unavailable trainers (for example, missing CUDA, packages, or caches). This is a local-only interface; keep the server on loopback and submit jobs from the page itself.
+The previous `/forecast` tools remain available for legacy operations and advanced models. They use their existing model activation and generation behavior. The standalone daily pipeline also keeps its existing behavior.
 
-The normal `start_app.py` launcher owns one local Forecast worker, including when using `--debug`. The app factory does not start a worker. Jobs run serially; closing the app waits for the running job, and queued jobs are kept for the next launch.
+Keep the web server on loopback. `start_app.py` owns the local worker and scheduler, including when using `--debug`; creating the Flask app alone does not start them. Jobs are durable and run serially. A shutdown waits for the running job and preserves queued jobs for the next launch.
+
+The local Config HTTP interface provides `GET /api/config/state`, `GET /api/config/results/<run_id>`, `GET /api/config/schedules/<id>/history`, and `POST /api/config/actions`. Actions use a fixed allowlist and require a same-origin JSON request. The API does not accept commands, model paths, or database paths.
 
 The web app shows whatever is in the database. With a fresh starter DB, you'll see the full season up to the date it was exported.
 
 ### 4. Update Data
 
-The web app does not fetch new data on its own. To collect games that have occurred since the starter database was exported, run the pipeline:
+To collect games that have occurred since the starter database was exported, use **Config → Update Data** for a data-only refresh, or run the standalone full pipeline (which also generates daily predictions):
 
 ```bash
 python -m src.pipeline.orchestrator --mode=full --season=Current
