@@ -63,8 +63,9 @@ test_setup.sh
 # Private project management (see commit 17ffcbc convention)
 TODO.md
 
-# Local starter database download and files created by an unresolved local env var
+# Local database snapshots (too large for GitHub; download from the release instead)
 /NBA_AI_starter.sqlite.gz
+/NBA_AI_full.sqlite.gz
 /${DATABASE_PATH}
 
 # Locally downloaded editor bundle
