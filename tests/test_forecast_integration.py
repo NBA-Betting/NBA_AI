@@ -37,14 +37,20 @@ def forecast_app(tmp_path):
 
 def test_forecast_is_registered_beside_legacy_pages(forecast_app):
     client, root, _rows = forecast_app
-    page = client.get("/forecast")
-    assert page.status_code == 200
-    assert b'data-catalog-url="/api/forecast/catalog"' in page.data
-    assert b'data-jobs-url="/api/forecast/jobs"' in page.data
+    for path in ("/config", "/config?section=scheduled"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert b'/api/forecast/' not in page.data
+    for path in ("/forecast", "/config?section=forecast"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert b'data-catalog-url="/api/forecast/catalog"' in page.data
+        assert b'data-jobs-url="/api/forecast/jobs"' in page.data
     for path in ("/", "/dashboard"):
         existing = client.get(path)
         assert existing.status_code == 200
-        assert b'href="/forecast">Forecast</a>' in existing.data
+        assert b'href="/config">Config</a>' in existing.data
+        assert b'href="/forecast">Forecast</a>' not in existing.data
     assert client.get("/game-dates?month=invalid").json == {
         "error": "Invalid month. Expected YYYY-MM."
     }

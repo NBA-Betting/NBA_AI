@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-section-tabs.html",
+  "handoffs": {
+    "01-section-tabs.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-20T15:49:37.844Z",
+      "startedAt": "2026-12-20T15:49:40.165Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/config-module.md"
+    }
+  }
+}

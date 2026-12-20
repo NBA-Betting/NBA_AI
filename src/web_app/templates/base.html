@@ -27,10 +27,11 @@
                     href="{{ url_for('home') }}">Games</a>
                 <a class="nav-link{% if request.endpoint == 'dashboard.dashboard_page' %} active{% endif %}"
                     href="{{ url_for('dashboard.dashboard_page') }}">Dashboard</a>
-                {% if forecast_page_registered|default(false) %}
-                <a class="nav-link{% if request.endpoint == 'forecast.forecast_page' %} active{% endif %}"
-                    {% if request.endpoint == 'forecast.forecast_page' %}aria-current="page"{% endif %}
-                    href="{{ url_for('forecast.forecast_page') }}">Forecast</a>
+                {% if config_page_registered|default(false) %}
+                {% set config_active = request.endpoint in ('forecast.config_page', 'forecast.forecast_page') %}
+                <a class="nav-link{% if config_active %} active{% endif %}"
+                    {% if config_active %}aria-current="page"{% endif %}
+                    href="{{ url_for('forecast.config_page') }}">Config</a>
                 {% endif %}
             </div>
         </div>

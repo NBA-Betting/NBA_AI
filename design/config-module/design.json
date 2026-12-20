@@ -1,0 +1,28 @@
+{
+  "title": "NBA AI Config",
+  "brief": "Use the existing Bootstrap visual language, with a clear action and truthful state for each task.",
+  "feature": "odd/tasks/config-module.md",
+  "artboards": [
+    {
+      "file": "01-section-tabs.html",
+      "title": "Section tabs",
+      "tradeoff": "Keeps the familiar horizontal navigation and gives each task its own space.",
+      "width": 1280,
+      "height": 920
+    },
+    {
+      "file": "02-settings-rail.html",
+      "title": "Settings rail",
+      "tradeoff": "Keeps all destinations visible on wide screens; adds a second navigation axis.",
+      "width": 1280,
+      "height": 920
+    },
+    {
+      "file": "03-quick-access.html",
+      "title": "Quick access cards",
+      "tradeoff": "Easy to scan at entry; shows more content before the main action.",
+      "width": 1280,
+      "height": 920
+    }
+  ]
+}

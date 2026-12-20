@@ -1,0 +1,32 @@
+{% extends "forecast.html" if section == "forecast" else "base.html" %}
+
+{% block title %}NBA AI - Config{% endblock %}
+
+{% block content %}
+<header class="container mt-4">
+    <h1>Config</h1>
+    <p class="text-muted">Update data, schedule refreshes, and prepare predictions.</p>
+    <nav class="nav nav-tabs mb-3" aria-label="Config sections">
+        {% for key, label in sections %}
+        {% set href = url_for('forecast.config_page') if key == 'update'
+            else url_for('forecast.config_page', section=key) %}
+        <a class="nav-link{% if section == key %} active{% endif %}"
+            href="{{ href }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+    </nav>
+    {% if section == "forecast" %}
+    {% include "config/forecast_workflow.html" %}
+    {% endif %}
+</header>
+{% if section == "forecast" %}
+{{ super() }}
+{% else %}
+<main class="container mb-4">
+    {% if section == "update" %}
+    {% include "config/update.html" %}
+    {% else %}
+    {% include "config/scheduled.html" %}
+    {% endif %}
+</main>
+{% endif %}
+{% endblock %}
