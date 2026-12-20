@@ -1,3 +1,5 @@
+import json
+import re
 import sqlite3
 from threading import Event
 from time import monotonic, sleep
@@ -22,8 +24,8 @@ def api(tmp_path):
 
     services = []
 
-    def setup(handler, start=True):
-        service = ForecastJobService(tmp_path, {'train': Operation(validate, handler)})
+    def setup(handler, start=True, validator=validate):
+        service = ForecastJobService(tmp_path, {'train': Operation(validator, handler)})
         services.append(service)
         if start:
             service.start()
@@ -141,6 +143,45 @@ def test_rejected_inputs_do_not_enqueue(api, request_args, status, error):
     client, _ = api(lambda *_: pytest.fail('invalid job ran'))
     response = post(client, **request_args)
     assert (response.status_code, response.get_json()) == (status, {'error': error})
+    assert client.get(BASE).get_json() == {'jobs': []}
+
+
+def validate_label(params):
+    if set(params) != {'label'} or not isinstance(params['label'], str):
+        raise ValueError('expected a string label')
+    return params['label']
+
+
+def test_utf8_json_under_wire_limit_is_accepted(api):
+    label = 'é' * 4000
+    body = json.dumps({'operation': 'train', 'params': {'label': label}}, ensure_ascii=False).encode('utf-8')
+    assert len(body) == 8047
+    received = []
+    client, _ = api(lambda _, value: received.append(value), validator=validate_label)
+    response = post(client, json=None, data=body, content_type='application/json')
+    assert response.status_code == 202
+    result = response.get_json()
+    assert set(result) == {'run_id'}
+    assert re.fullmatch(r'[0-9a-f]{32}', result['run_id'])
+    wait(client, result['run_id'], 'succeeded')
+    assert received == [label]
+
+
+@pytest.mark.parametrize('invalid_label', [b'\xff', br'\ud800'])
+def test_invalid_utf8_or_unpaired_surrogate_is_rejected(api, invalid_label):
+    client, _ = api(lambda *_: pytest.fail('invalid Unicode job ran'), validator=validate_label)
+    body = b'{"operation":"train","params":{"label":"' + invalid_label + b'"}}'
+    response = post(client, json=None, data=body, content_type='application/json')
+    assert (response.status_code, response.get_json()) == (400, {'error': 'invalid_job'})
+    assert client.get(BASE).get_json() == {'jobs': []}
+
+
+def test_direct_submission_keeps_utf8_byte_limit(api):
+    from src.forecast_jobs import InvalidJob
+
+    client, service = api(lambda *_: pytest.fail('oversized job ran'), validator=validate_label)
+    with pytest.raises(InvalidJob):
+        service.submit('train', {'label': 'é' * 8192})
     assert client.get(BASE).get_json() == {'jobs': []}
 
 

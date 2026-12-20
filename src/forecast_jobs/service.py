@@ -134,8 +134,10 @@ class ForecastJobService:
         if not isinstance(operation, str) or operation not in self._operations or not isinstance(params, dict):
             raise InvalidJob('invalid operation or params')
         try:
-            payload = json.dumps(params, allow_nan=False)
-            if len(payload) > MAX_BODY_BYTES:
+            payload = json.dumps(params, allow_nan=False, ensure_ascii=False, separators=(',', ':'))
+            # Count UTF-8 bytes, not ASCII escapes or code points. Strict encoding
+            # also rejects unpaired surrogates before validation or persistence.
+            if len(payload.encode('utf-8')) > MAX_BODY_BYTES:
                 raise ValueError('params too large')
             decoded = json.loads(payload)
         except (ValueError, TypeError, RecursionError) as exc:
