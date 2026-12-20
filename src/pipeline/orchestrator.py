@@ -175,13 +175,17 @@ class PipelineOrchestrator:
         Returns:
             Summary dict with stages, timing, counts, errors.
         """
+        return self._run_pre_game(dry_run, data_only=False)
+
+    def _run_pre_game(self, dry_run: bool, *, data_only: bool) -> dict:
         from src.pipeline.monitoring import PipelineMonitor
 
+        mode = "refresh_live_data" if data_only else "pre_game"
         monitor = PipelineMonitor(db_path=self.db_path)
-        run_id = monitor.start_run("pre_game", self.resolved_season)
+        run_id = monitor.start_run(mode, self.resolved_season)
 
         summary = {
-            "mode": "pre_game",
+            "mode": mode,
             "season": self.resolved_season,
             "dry_run": dry_run,
             "stages": {},
@@ -210,36 +214,38 @@ class PipelineOrchestrator:
         if stage_result.get("error"):
             summary["errors"].append(f"refresh_betting: {stage_result['error']}")
 
-        # Stage 3: Find upcoming games
-        stage_result = self._run_stage(
-            "find_games",
-            lambda: self._stage_find_todays_games(),
-        )
-        summary["stages"]["find_games"] = stage_result
-        if stage_result.get("error"):
-            summary["errors"].append(f"find_games: {stage_result['error']}")
-
-        game_ids = stage_result.get("game_ids", [])
-
-        if not game_ids:
-            window = "today" if self._forecast_days == 1 else f"the next {self._forecast_days} Eastern calendar dates"
-            warning = f"No upcoming games found for {window}"
-            summary["warnings"].append(warning)
-            logger.info("%s — skipping prediction stage", warning)
-        else:
-            # Stage 4: Generate predictions
+        game_ids = []
+        if not data_only:
+            # Stage 3: Find upcoming games
             stage_result = self._run_stage(
-                "predictions",
-                lambda: self._stage_generate_predictions(game_ids, dry_run),
+                "find_games",
+                lambda: self._stage_find_todays_games(),
             )
-            summary["stages"]["predictions"] = stage_result
-            summary["predictions_generated"] = stage_result.get(
-                "predictions_generated", 0
-            )
+            summary["stages"]["find_games"] = stage_result
             if stage_result.get("error"):
-                summary["errors"].append(f"predictions: {stage_result['error']}")
-            if stage_result.get("warning"):
-                summary["warnings"].append(f"predictions: {stage_result['warning']}")
+                summary["errors"].append(f"find_games: {stage_result['error']}")
+
+            game_ids = stage_result.get("game_ids", [])
+
+            if not game_ids:
+                window = "today" if self._forecast_days == 1 else f"the next {self._forecast_days} Eastern calendar dates"
+                warning = f"No upcoming games found for {window}"
+                summary["warnings"].append(warning)
+                logger.info("%s — skipping prediction stage", warning)
+            else:
+                # Stage 4: Generate predictions
+                stage_result = self._run_stage(
+                    "predictions",
+                    lambda: self._stage_generate_predictions(game_ids, dry_run),
+                )
+                summary["stages"]["predictions"] = stage_result
+                summary["predictions_generated"] = stage_result.get(
+                    "predictions_generated", 0
+                )
+                if stage_result.get("error"):
+                    summary["errors"].append(f"predictions: {stage_result['error']}")
+                if stage_result.get("warning"):
+                    summary["warnings"].append(f"predictions: {stage_result['warning']}")
 
         summary["total_time"] = round(time.time() - t_start, 1)
 
@@ -267,6 +273,17 @@ class PipelineOrchestrator:
     # ------------------------------------------------------------------
     # Full Mode
     # ------------------------------------------------------------------
+
+    def run_data_update(self) -> dict:
+        """Run the full pipeline's data stages, without generating predictions."""
+        post = self.run_post_game()
+        live = self._run_pre_game(False, data_only=True)
+        return {
+            "post_game": post,
+            "live_data": live,
+            "errors": post["errors"] + live["errors"],
+            "warnings": post["warnings"] + live["warnings"],
+        }
 
     def run_full(self, dry_run: bool = False) -> dict:
         """Run post-game then pre-game sequentially."""

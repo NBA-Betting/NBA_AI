@@ -204,6 +204,20 @@ def test_failure_is_sanitized_and_worker_continues(api):
     assert calls == [2, 2]
 
 
+def test_legacy_jobs_keep_their_public_shape_before_and_after_worker_start(api, tmp_path):
+    client, service = api(lambda *_: None, start=False)
+    with sqlite3.connect(tmp_path / 'jobs.sqlite3') as db:
+        db.execute("""CREATE TABLE jobs (
+            run_id TEXT PRIMARY KEY, operation TEXT NOT NULL, params TEXT NOT NULL,
+            state TEXT NOT NULL, progress INTEGER NOT NULL, logs TEXT NOT NULL, error TEXT)""")
+        db.execute("INSERT INTO jobs VALUES ('legacy', 'train', '{}', 'succeeded', 100, '[]', NULL)")
+    expected = {'run_id': 'legacy', 'operation': 'train', 'state': 'succeeded',
+                'progress': 100, 'logs': [], 'error': None}
+    assert service.get_job('legacy') == expected
+    service.start()
+    assert service.get_job('legacy') == expected
+
+
 def test_restart_does_not_retry_interrupted_running_job(api, tmp_path):
     calls = []
     client, service = api(lambda ctx, _: calls.append(ctx.root.name))

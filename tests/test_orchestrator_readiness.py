@@ -204,6 +204,33 @@ def test_seven_eastern_dates_only_predict_eligible_games(
         ]
 
 
+def test_data_update_runs_full_data_stages_without_prediction_writes(pipeline, monkeypatch):
+    checkpoint = orchestrator.PROJECT_ROOT / "models" / "phase5" / "l1.pt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.touch()
+    calls = []
+    monkeypatch.setattr(database_update_manager, "update_database", lambda **kw: calls.append(kw))
+    for stage in ("pbp_enrichment", "l1_update", "refresh_injuries", "refresh_betting"):
+        def run(dry_run, name=stage):
+            calls.append((name, dry_run))
+            return {"status": "ok"}
+        monkeypatch.setattr(pipeline, f"_stage_{stage}", run)
+    monkeypatch.setattr(pipeline, "_stage_find_todays_games", lambda: pytest.fail("prediction lookup ran"))
+    monkeypatch.setattr(pipeline, "_stage_generate_predictions", lambda *_: pytest.fail("prediction writer ran"))
+    with sqlite3.connect(pipeline.db_path) as conn:
+        conn.execute("INSERT INTO Predictions VALUES ('existing', 'Baseline', '2020-01-01', '{}')")
+    result = pipeline.run_data_update()
+    assert result["errors"] == result["warnings"] == []
+    assert calls == [
+        {"season": "2026-2027", "predictor": None, "db_path": pipeline.db_path},
+        ("pbp_enrichment", False), ("l1_update", False),
+        ("refresh_injuries", False), ("refresh_betting", False),
+    ]
+    with sqlite3.connect(pipeline.db_path) as conn:
+        assert conn.execute("SELECT * FROM Predictions").fetchall() == [('existing', 'Baseline', '2020-01-01', '{}')]
+        assert conn.execute("SELECT status FROM PipelineRuns").fetchall() == [("success",), ("success",)]
+
+
 def test_missing_season_schedule_is_an_error(pipeline):
     with sqlite3.connect(pipeline.db_path) as conn:
         conn.execute("DELETE FROM Games")

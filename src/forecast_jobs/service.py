@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
@@ -17,6 +18,10 @@ Params = TypeVar('Params')
 MAX_BODY_BYTES = 16_384
 MAX_LOG_LINES = 50
 MAX_LOG_LENGTH = 256
+
+
+def utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 class InvalidJob(ValueError):
@@ -39,6 +44,8 @@ class Operation(Generic[Params]):
 
     validate: Callable[[dict[str, Any]], Params]
     run: Callable[['JobContext', Params], None]
+    # Exclusive operations coalesce active requests and report state, not percentages.
+    exclusive: bool = False
 
 
 class JobContext:
@@ -109,7 +116,19 @@ class ForecastJobService:
                     run_id TEXT PRIMARY KEY, operation TEXT NOT NULL, params TEXT NOT NULL,
                     state TEXT NOT NULL DEFAULT 'queued', progress INTEGER NOT NULL DEFAULT 0,
                     logs TEXT NOT NULL DEFAULT '[]', error TEXT)''')
-                db.execute("UPDATE jobs SET state='interrupted', error='worker_interrupted' WHERE state='running'")
+                db.execute('BEGIN IMMEDIATE')
+                columns = {column['name'] for column in db.execute('PRAGMA table_info(jobs)')}
+                for name, definition in (
+                    ('exclusive', 'INTEGER NOT NULL DEFAULT 0'),
+                    ('queued_at', 'TEXT'), ('started_at', 'TEXT'), ('finished_at', 'TEXT'),
+                    ('schedule_id', 'TEXT'), ('due_at', 'TEXT'),
+                ):
+                    if name not in columns:
+                        db.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
+                db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS jobs_active_exclusive
+                    ON jobs(operation) WHERE exclusive=1 AND state IN ('queued', 'running')""")
+                db.execute("UPDATE jobs SET state='interrupted', error='worker_interrupted', finished_at=? "
+                           "WHERE state='running'", (utc_timestamp(),))
             worker = Thread(target=self._worker, name='forecast-jobs', daemon=True)
             try:
                 worker.start()
@@ -149,15 +168,37 @@ class ForecastJobService:
         except Exception as exc:
             log.exception('Forecast parameter validator failed')
             raise JobServiceUnavailable('parameter validation unavailable') from exc
+        with self._write_transaction() as db:
+            run_id, _ = self._enqueue(db, operation, payload)
+            return run_id
+
+    @contextmanager
+    def _write_transaction(self):
+        """Serialize trusted writes with the worker and notify only after commit."""
         with self._condition:
             if not self._accepting:
                 raise JobServiceUnavailable('worker unavailable')
-            run_id = uuid4().hex
             with self._db('rw') as db:
-                db.execute('INSERT INTO jobs (run_id, operation, params) VALUES (?, ?, ?)',
-                           (run_id, operation, payload))
+                db.execute('BEGIN IMMEDIATE')
+                yield db
             self._condition.notify()
-            return run_id
+
+    def _enqueue(self, db, operation, payload, *, schedule_id=None, due_at=None):
+        """Insert a validated command inside the caller's write transaction."""
+        exclusive = self._operations[operation].exclusive
+        if exclusive:
+            active = db.execute(
+                "SELECT run_id FROM jobs WHERE operation=? AND state IN ('queued', 'running')",
+                (operation,),
+            ).fetchone()
+            if active:
+                return active['run_id'], False
+        run_id = uuid4().hex
+        db.execute('''INSERT INTO jobs
+            (run_id, operation, params, exclusive, queued_at, schedule_id, due_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                   (run_id, operation, payload, exclusive, utc_timestamp(), schedule_id, due_at))
+        return run_id, True
 
     def _public_rows(self, where: str, args: tuple = ()) -> list[dict]:
         with self._condition:
@@ -170,9 +211,21 @@ class ForecastJobService:
             except OSError as exc:
                 raise JobServiceUnavailable('job storage unavailable') from exc
             with self._db('ro') as db:
-                rows = db.execute(f'SELECT run_id, operation, state, progress, logs, error FROM jobs {where}', args)
+                columns = 'run_id, operation, state, progress, logs, error'
+                if any(column['name'] == 'exclusive' for column in db.execute('PRAGMA table_info(jobs)')):
+                    columns += ', exclusive, queued_at, started_at, finished_at, schedule_id, due_at'
                 try:
-                    return [dict(row) | {'logs': json.loads(row['logs'])} for row in rows]
+                    snapshots = []
+                    for row in db.execute(f'SELECT {columns} FROM jobs {where}', args):
+                        snapshot = dict(row) | {'logs': json.loads(row['logs'])}
+                        if snapshot.pop('exclusive', False):
+                            snapshot.pop('progress')
+                            snapshot['source'] = 'scheduled' if snapshot['schedule_id'] else 'manual'
+                        else:
+                            for key in ('queued_at', 'started_at', 'finished_at', 'schedule_id', 'due_at'):
+                                snapshot.pop(key, None)
+                        snapshots.append(snapshot)
+                    return snapshots
                 except (ValueError, TypeError) as exc:
                     raise JobServiceUnavailable('invalid stored job logs') from exc
 
@@ -187,9 +240,11 @@ class ForecastJobService:
 
     def _claim(self):
         with self._db('rw') as db:
+            db.execute('BEGIN IMMEDIATE')
             row = db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
             if row is not None:
-                db.execute("UPDATE jobs SET state='running' WHERE run_id=?", (row['run_id'],))
+                db.execute("UPDATE jobs SET state='running', started_at=? WHERE run_id=?",
+                           (utc_timestamp(), row['run_id']))
             return row
 
     def _worker(self) -> None:
@@ -224,8 +279,9 @@ class ForecastJobService:
         else:
             state, error = 'succeeded', None
         with self._condition, self._db('rw') as db:
-            db.execute("UPDATE jobs SET state=?, error=?, progress=CASE WHEN ?='succeeded' THEN 100 ELSE progress END "
-                       'WHERE run_id=?', (state, error, state, run_id))
+            db.execute("UPDATE jobs SET state=?, error=?, finished_at=?, "
+                       "progress=CASE WHEN exclusive=0 AND ?='succeeded' THEN 100 ELSE progress END "
+                       'WHERE run_id=?', (state, error, utc_timestamp(), state, run_id))
 
     def _report(self, run_id: str, *, percent: int | None = None, line: str | None = None) -> None:
         with self._condition, self._db('rw') as db:
@@ -233,7 +289,8 @@ class ForecastJobService:
             if row is None:
                 return
             if percent is not None:
-                db.execute('UPDATE jobs SET progress=max(progress, ?) WHERE run_id=?', (percent, run_id))
+                db.execute('UPDATE jobs SET progress=max(progress, ?) WHERE run_id=? AND exclusive=0',
+                           (percent, run_id))
             if line is not None:
                 lines = (json.loads(row['logs']) + [line])[-MAX_LOG_LINES:]
                 db.execute('UPDATE jobs SET logs=? WHERE run_id=?', (json.dumps(lines), run_id))
