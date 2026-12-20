@@ -1,0 +1,17 @@
+.forecast-error:empty {
+    margin: 0;
+}
+
+.forecast-progress {
+    display: block;
+    width: 100%;
+}
+
+.forecast-log {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#forecast [aria-disabled="true"].btn {
+    opacity: .65;
+}
