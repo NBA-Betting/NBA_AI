@@ -288,8 +288,14 @@ def save_predictions(predictions, predictor_name, db_path=DB_PATH):
             )
             """
         )
+        from src.forecast_runtime.upcoming import PREDICTION_RUN_KEY
+
+        # Keep the daily snapshot at its legacy precision. Published results
+        # need a distinct history key even if both jobs run in the same second.
+        published_history_time = prediction_datetime.strftime("%Y-%m-%d %H:%M:%S.%f")
         pre_tip = [
-            row
+            (row[0], row[1], published_history_time, row[3])
+            if PREDICTION_RUN_KEY in predictions[row[0]] else row
             for row in data
             if row[0] in game_times and game_times[row[0]] > prediction_datetime
         ]

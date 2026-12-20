@@ -151,3 +151,55 @@ def test_legacy_injected_runtime_keeps_catalog_and_jobs(upcoming):
         "games": [game("aaa-today", "08T04:00:00Z"), game("today", "08T04:00:00Z"),
                   game("tomorrow", "08T23:00:00Z"), game("last-day", "14T03:59:59Z")]})
     assert not root.exists()
+
+
+def test_published_forecast_survives_daily_refresh_in_the_same_second(upcoming, tmp_path, monkeypatch):
+    from datetime import timedelta
+    from src.database_updater import database_update_manager
+    from src.pipeline import orchestrator
+    from src.predictions import prediction_manager as manager
+
+    client, root, path = upcoming
+    publish(root)
+    now = datetime.now(timezone.utc).replace(microsecond=123456)
+    stamp = manager.pd.Timestamp(now)
+    monkeypatch.setattr(manager, "pd", SimpleNamespace(
+        Timestamp=SimpleNamespace(now=lambda **_: stamp), to_datetime=manager.pd.to_datetime,
+    ))
+    monkeypatch.setattr(utils, "get_utc_now", lambda: now)
+    monkeypatch.setattr(orchestrator, "get_utc_now", lambda: now)
+    monkeypatch.setattr(orchestrator, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(database_update_manager, "update_pre_game_data", lambda *_: None)
+    model = tmp_path / "models/linear/model.joblib"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "UPDATE Games SET date_time_utc=?, status_text=\x27Scheduled\x27 WHERE game_id=\x27tomorrow\x27",
+            ((now + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),),
+        )
+        db.execute("ALTER TABLE Predictions ADD COLUMN prediction_datetime TEXT")
+        db.execute("UPDATE Predictions SET prediction_datetime=?", (now.isoformat(),))
+        db.execute("CREATE TABLE Betting (game_id TEXT, espn_current_spread REAL, espn_current_total REAL)")
+
+    def published_predictions():
+        response = client.get(URL + "?season=" + SEASON)
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        return next(g["predictions"] for g in response.json["games"] if g["game_id"] == "tomorrow")
+
+    monkeypatch.setattr(manager, "make_pre_game_predictions",
+                        lambda ids, *a, **k: {gid: {"pred_home_win_pct": 0.25} for gid in ids})
+    daily = orchestrator.PipelineOrchestrator(SEASON, str(path))
+    assert daily._stage_generate_predictions(["tomorrow"], False)["status"] == "ok"
+    tagged = {"pred_home_win_pct": 0.75, "_forecast_run_id": LINEAR_RUN}
+    manager.save_predictions({"tomorrow": tagged}, "Linear", db_path=str(path))
+    expected = [{"predictor": "Linear", "home_win_probability": 0.75}]
+    assert published_predictions() == expected
+    assert daily._stage_generate_predictions(["tomorrow"], False)["status"] == "ok"
+    with closing(sqlite3.connect(path)) as db:
+        payload, = db.execute(
+            "SELECT prediction_set FROM Predictions WHERE game_id=\x27tomorrow\x27 AND predictor=\x27Linear\x27"
+        ).fetchone()
+        assert json.loads(payload) == {"pred_home_win_pct": 0.25}
+    assert published_predictions() == expected

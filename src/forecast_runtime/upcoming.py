@@ -71,21 +71,34 @@ def read_upcoming(season, db_path, selected_bundles):
                 """, (season, now.strftime(_UTC_FORMAT), end.strftime(_UTC_FORMAT)),
             )
         }
-        if games and models and db.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'Predictions'"
-        ).fetchone():
+        if games and models:
             game_slots = ",".join("?" for _ in games)
             model_slots = ",".join("?" for _ in models)
-            for game_id, predictor, payload in db.execute(
-                f"""SELECT game_id, predictor, prediction_set FROM Predictions
-                    WHERE game_id IN ({game_slots}) AND predictor IN ({model_slots})
-                    ORDER BY predictor""",
-                (*games, *models),
-            ):
-                probability = _prediction_probability(payload, run_ids[predictor])
-                if probability is not None:
-                    games[game_id]["predictions"].append(
-                        {"predictor": predictor, "home_win_probability": probability}
-                    )
+            tables = {name for (name,) in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' "
+                "AND name IN ('Predictions', 'PredictionLog')"
+            )}
+            probabilities = {}
+            # The daily job can replace the latest row with an untagged
+            # prediction. Recover the newest matching published output from
+            # the existing pre-tip history without changing the Games view.
+            for table, order in (("Predictions", ""), ("PredictionLog", "ORDER BY prediction_datetime DESC")):
+                if table not in tables:
+                    continue
+                for game_id, predictor, payload in db.execute(
+                    f"""SELECT game_id, predictor, prediction_set FROM {table}
+                        WHERE game_id IN ({game_slots}) AND predictor IN ({model_slots}) {order}""",
+                    (*games, *models),
+                ):
+                    key = game_id, predictor
+                    if key in probabilities:
+                        continue
+                    probability = _prediction_probability(payload, run_ids[predictor])
+                    if probability is not None:
+                        probabilities[key] = probability
+            for (game_id, predictor), probability in sorted(probabilities.items()):
+                games[game_id]["predictions"].append(
+                    {"predictor": predictor, "home_win_probability": probability}
+                )
 
     return {"season": season, "days": FORECAST_DAYS, "games": list(games.values()), "published_models": models}
