@@ -55,6 +55,10 @@ from src.phase5.l4_config import L4Config
 from src.phase5.l4_model import GamePredictor, count_parameters as l4_count_params
 from src.phase5.l4_losses import game_prediction_loss, prediction_metrics
 
+from src.phase5.training_workspace import (
+    STAGING_HELP, TrainingWorkspace, job_workspace, require_file, require_npz,
+)
+
 CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints" / "phase5"
 RESULTS_DIR = PROJECT_ROOT / "results" / "phase5"
 
@@ -225,7 +229,9 @@ class PhaseCDataset(Dataset):
 # ---------------------------------------------------------------------------
 
 
-def build_phase_c_data(cache_dir: Path = GAMES_CACHE) -> dict:
+def build_phase_c_data(
+    cache_dir: Path = GAMES_CACHE, workspace: TrainingWorkspace | None = None,
+) -> dict:
     """Phase C inputs: the game cache plus each roster player's L1 state before
     the game (L2 runs live on these during training, as in predictions)."""
     data = load_phase_b_data(cache_dir)
@@ -235,8 +241,9 @@ def build_phase_c_data(cache_dir: Path = GAMES_CACHE) -> dict:
         int(k): v
         for k, v in json.loads((cache_dir / "player_to_idx.json").read_text()).items()
     }
-    with get_db(DB_PATH) as conn:
-        store = L1Store(load_game_dates(conn))
+    with get_db(workspace.database if workspace else DB_PATH) as conn:
+        dates_by_id = load_game_dates(conn)
+        store = L1Store(dates_by_id, workspace.vectors) if workspace else L1Store(dates_by_id)
     n, _, max_roster = rosters.shape
     arrays = store.roster_arrays(
         list(rosters.reshape(n * 2, max_roster)),
@@ -591,7 +598,7 @@ def evaluate(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Phase C: Fine-tune L2+L3+L4")
+    parser = argparse.ArgumentParser(description="Phase C: Fine-tune L2+L3+L4", epilog=STAGING_HELP)
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--l2-lr", type=float, default=3e-5)
@@ -632,6 +639,24 @@ def main():
         help="L2 drift threshold for warning (relative norm change)",
     )
     args = parser.parse_args()
+    workspace = job_workspace(parser)
+    checkpoints = workspace.checkpoints if workspace else CHECKPOINT_DIR
+    results_dir = workspace.results if workspace else RESULTS_DIR
+    out_dir = checkpoints / "test" if args.test else checkpoints
+    b_path = (out_dir if workspace else checkpoints) / "phase_b_best.pt"
+    l2_path = checkpoints / "l2_best.pt"
+    if workspace:
+        try:
+            require_file(b_path)
+            require_file(l2_path)
+            workspace.require_games(phase_c=True)
+            require_npz(workspace.vectors)
+            require_file(workspace.database)
+            metadata = json.loads((workspace.games / "metadata.json").read_text())
+            if metadata.get("l2_checkpoint") != str(l2_path):
+                raise ValueError(f"Phase5 game cache must reference the job checkpoint: {l2_path}")
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -640,7 +665,7 @@ def main():
     logger.info(f"Device: {device}")
 
     # --- Load and build data ---
-    data = build_phase_c_data()
+    data = build_phase_c_data(workspace.games, workspace) if workspace else build_phase_c_data()
 
     train_start, train_end = args.train_seasons.split(",")
     train_ds, val_ds, norm = make_train_val_datasets(
@@ -696,14 +721,15 @@ def main():
 
     # --- Load pretrained weights ---
     # L2: the checkpoint that made the cache's L2 vectors (Phase B's inputs)
-    l2_path = Path(data["metadata"].get("l2_checkpoint", CHECKPOINT_DIR / "l2_best.pt"))
+    if not workspace:
+        l2_path = Path(data["metadata"].get("l2_checkpoint", l2_path))
     l2_ckpt = torch.load(str(l2_path), map_location=device, weights_only=False)
     l2_model.load_state_dict(l2_ckpt["model_state_dict"])
     logger.info(f"Loaded L2 weights from {l2_path} (epoch {l2_ckpt.get('epoch', '?')})")
 
     # L3 + L4: from Phase B joint training
     b_ckpt = torch.load(
-        str(CHECKPOINT_DIR / "phase_b_best.pt"),
+        str(b_path),
         map_location=device,
         weights_only=False,
     )
@@ -759,9 +785,8 @@ def main():
     )
 
     # --- Training loop ---
-    out_dir = CHECKPOINT_DIR / "test" if args.test else CHECKPOINT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
 
     def save_best(epoch, val_metrics, val_losses, l2_drift):
         torch.save(
@@ -978,7 +1003,7 @@ def main():
         "final_metrics": final_metrics,
         "history": make_serializable(history),
     }
-    results_path = RESULTS_DIR / "phase_c_results.json"
+    results_path = results_dir / "phase_c_results.json"
     with open(str(results_path), "w") as f:
         json.dump(results, f, indent=2)
     logger.info(f"\nResults saved to {results_path}")

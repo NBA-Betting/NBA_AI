@@ -35,6 +35,7 @@ Usage:
 import argparse
 import json
 import logging
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -53,6 +54,10 @@ from src.phase5.l2_model import PlayerSynergyNetwork  # noqa: E402
 from src.phase5.roster_summary import compute_roster_summary  # noqa: E402
 from src.pipeline.roster_assembler import RosterAssembler  # noqa: E402
 from src.pipeline.team_features import TeamFeatureComputer  # noqa: E402
+
+from src.phase5.training_workspace import (  # noqa: E402
+    STAGING_HELP, job_workspace, require_file, require_npz, snapshot_database,
+)
 
 OUTPUT_DIR = PROJECT_ROOT / "data" / "phase5_games"
 L2_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "phase5" / "l2_best.pt"
@@ -127,35 +132,54 @@ def l2_team_vectors(arrays: dict, checkpoint: Path, device) -> np.ndarray:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--l2-checkpoint", type=Path, default=L2_CHECKPOINT)
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=STAGING_HELP)
+    parser.add_argument("--l2-checkpoint", type=Path, help="Standalone checkpoint override")
+    parser.add_argument("--output-dir", type=Path, help="Standalone output directory override")
     parser.add_argument("--test", type=int, help="Only the most recent N games")
     args = parser.parse_args()
-    if args.test and args.output_dir == OUTPUT_DIR:
-        args.output_dir = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_test")
+    workspace = job_workspace(parser)
+    db_path = DB_PATH
+    if workspace:
+        if args.l2_checkpoint is not None or args.output_dir is not None:
+            parser.error("Phase5 path overrides are not allowed in a staged job")
+        args.l2_checkpoint = workspace.checkpoints / "l2_best.pt"
+        args.output_dir = workspace.games
+        try:
+            require_file(args.l2_checkpoint)
+            require_npz(workspace.vectors)
+            snapshot_database(Path(DB_PATH), workspace.database)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            parser.error(str(exc))
+        db_path = workspace.database
+    else:
+        args.l2_checkpoint = args.l2_checkpoint or L2_CHECKPOINT
+        args.output_dir = args.output_dir or OUTPUT_DIR
+        if args.test and args.output_dir == OUTPUT_DIR:
+            args.output_dir = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_test")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     max_roster = L2Config().max_roster
     t0 = time.time()
 
-    with get_db(DB_PATH) as conn:
+    with get_db(db_path) as conn:
         games = load_games(conn, args.test)
         game_dates = load_game_dates(conn)
+    if workspace and not games:
+        parser.error(f"No Phase5 training games found in {DB_PATH}")
     game_ids = [g[0] for g in games]
     logger.info(f"{len(game_ids)} games from {games[0][1]} to {games[-1][1]}")
 
-    rosters = RosterAssembler(historical=True).get_projected_rosters(game_ids)
+    rosters = RosterAssembler(db_path=db_path, historical=True).get_projected_rosters(game_ids)
     logger.info(f"Rosters: {time.time() - t0:.0f}s")
 
-    computer = TeamFeatureComputer()
+    computer = TeamFeatureComputer(db_path=db_path)
     features = {}
     for s in range(0, len(game_ids), FEATURE_CHUNK):
         chunk = game_ids[s : s + FEATURE_CHUNK]
         features.update(computer.compute_for_games(chunk, rosters))
         logger.info(f"Features: {s + len(chunk)}/{len(game_ids)}")
 
-    store = L1Store(game_dates)
+    store = L1Store(game_dates, workspace.vectors) if workspace else L1Store(game_dates)
     # L2's embedding rows follow the mapping it trained with (older
     # checkpoints didn't save it: the sorted vector files, as in L2 training)
     saved = torch.load(args.l2_checkpoint, map_location="cpu", weights_only=False).get(

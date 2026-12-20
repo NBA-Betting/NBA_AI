@@ -39,6 +39,8 @@ from src.phase5.game_dataset import (
     make_train_val_datasets,
 )
 
+from src.phase5.training_workspace import STAGING_HELP, job_workspace
+
 CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints" / "phase5"
 RESULTS_DIR = PROJECT_ROOT / "results" / "phase5"
 
@@ -247,7 +249,7 @@ def evaluate(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Phase B: Train L3+L4")
+    parser = argparse.ArgumentParser(description="Phase B: Train L3+L4", epilog=STAGING_HELP)
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--l3-lr", type=float, default=5e-4)
@@ -269,6 +271,14 @@ def main():
     parser.add_argument("--val-season", type=str, default=VAL_SEASON)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    workspace = job_workspace(parser)
+    if workspace:
+        try:
+            workspace.require_games()
+        except ValueError as exc:
+            parser.error(str(exc))
+    checkpoints = workspace.checkpoints if workspace else CHECKPOINT_DIR
+    results_dir = workspace.results if workspace else RESULTS_DIR
 
     # Seed
     torch.manual_seed(args.seed)
@@ -278,7 +288,7 @@ def main():
     logger.info(f"Device: {device}")
 
     # --- Load data ---
-    data = load_phase_b_data()
+    data = load_phase_b_data(workspace.games if workspace else None)
 
     train_start, train_end = args.train_seasons.split(",")
     train_ds, val_ds = make_train_val_datasets(
@@ -340,9 +350,9 @@ def main():
     )
 
     # --- Training loop ---
-    out_dir = CHECKPOINT_DIR / "test" if args.test else CHECKPOINT_DIR
+    out_dir = checkpoints / "test" if args.test else checkpoints
     out_dir.mkdir(parents=True, exist_ok=True)
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
 
     best_val_loss = float("inf")
     best_val_mae = float("inf")
@@ -490,7 +500,7 @@ def main():
         "final_metrics": final_metrics,
         "history": make_serializable(history),
     }
-    results_path = RESULTS_DIR / "phase_b_results.json"
+    results_path = results_dir / "phase_b_results.json"
     with open(str(results_path), "w") as f:
         json.dump(results, f, indent=2)
     logger.info(f"\nResults saved to {results_path}")

@@ -34,6 +34,7 @@ from src.phase5.config import NKEHConfig
 from src.phase5.dataset import CACHE_DIR, Normalizer, load_metadata, load_profiles
 from src.phase5.l1_extract import MAX_LEN, extract_player
 from src.phase5.model import NKEH
+from src.phase5.training_workspace import STAGING_HELP, job_workspace, require_file, require_l1_cache
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,7 +50,7 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 
-def load_model(metadata: dict) -> NKEH:
+def load_model(metadata: dict, checkpoint: Path = CKPT_PATH) -> NKEH:
     """Load NKE-H model from phase2 checkpoint."""
     cfg = NKEHConfig(
         n_box_stats=len(metadata["box_stat_columns"]),
@@ -59,11 +60,11 @@ def load_model(metadata: dict) -> NKEH:
     )
     model = NKEH(cfg)
 
-    if not CKPT_PATH.exists():
-        raise FileNotFoundError(f"Checkpoint not found: {CKPT_PATH}")
+    if not checkpoint.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
 
-    logger.info(f"Loading checkpoint: {CKPT_PATH}")
-    ckpt = torch.load(CKPT_PATH, map_location="cpu", weights_only=False)
+    logger.info(f"Loading checkpoint: {checkpoint}")
+    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
     model.load_state_dict(ckpt["model_state_dict"], strict=False)
     model.to(DEVICE)
     model.eval()
@@ -75,7 +76,7 @@ def load_model(metadata: dict) -> NKEH:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Extract L1 ability vectors for L2")
+    parser = argparse.ArgumentParser(description="Extract L1 ability vectors for L2", epilog=STAGING_HELP)
     parser.add_argument("--force", action="store_true", help="Overwrite existing files")
     parser.add_argument(
         "--checkpoint",
@@ -91,15 +92,23 @@ def main():
     )
     args = parser.parse_args()
 
-    # Allow overriding globals
-    global CKPT_PATH, OUTPUT_DIR
-    if args.checkpoint:
-        CKPT_PATH = Path(args.checkpoint)
-    if args.output_dir:
-        OUTPUT_DIR = Path(args.output_dir)
+    workspace = job_workspace(parser)
+    if workspace:
+        if args.checkpoint is not None or args.output_dir is not None:
+            parser.error("Phase5 path overrides are not allowed in a staged job")
+        checkpoint = workspace.checkpoints / "phase2_best.pt"
+        output_dir = workspace.vectors
+        try:
+            require_file(checkpoint)
+            require_l1_cache(CACHE_DIR)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        checkpoint = Path(args.checkpoint) if args.checkpoint else CKPT_PATH
+        output_dir = Path(args.output_dir) if args.output_dir else OUTPUT_DIR
 
     # Setup
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
     metadata = load_metadata()
     normalizer = Normalizer(metadata)
     profiles_data = load_profiles()
@@ -110,7 +119,7 @@ def main():
     profile_columns = metadata["profile_columns"]
 
     # Load model
-    model = load_model(metadata)
+    model = load_model(metadata, checkpoint)
 
     # Discover all player cache files
     player_dir = CACHE_DIR / "players"
@@ -136,13 +145,13 @@ def main():
     t0 = time.time()
 
     for i, (pid, cache_path) in enumerate(valid_players):
-        out_path = OUTPUT_DIR / f"{pid}.npz"
+        out_path = output_dir / f"{pid}.npz"
 
         # Resume: skip if already processed with this checkpoint
         if (
             out_path.exists()
             and not args.force
-            and out_path.stat().st_mtime > CKPT_PATH.stat().st_mtime
+            and out_path.stat().st_mtime > checkpoint.stat().st_mtime
         ):
             skipped += 1
             continue
@@ -215,12 +224,12 @@ def main():
         "d_ability": 32,
         "n_archetypes": 10,
         "max_len": MAX_LEN,
-        "checkpoint": str(CKPT_PATH),
+        "checkpoint": str(checkpoint),
         "device": str(DEVICE),
     }
-    with open(OUTPUT_DIR / "summary.json", "w") as f:
+    with open(output_dir / "summary.json", "w") as f:
         json.dump(summary, f, indent=2)
-    logger.info(f"Summary saved to {OUTPUT_DIR / 'summary.json'}")
+    logger.info(f"Summary saved to {output_dir / 'summary.json'}")
 
 
 if __name__ == "__main__":
