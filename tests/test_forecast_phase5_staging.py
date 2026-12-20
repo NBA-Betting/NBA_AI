@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -39,6 +40,99 @@ def cli(script, *args, workspace=None):
         [sys.executable, str(ROOT / "scripts" / f"{script}.py"), *args],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=45,
     )
+
+
+@pytest.fixture
+def wal_source(job, tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    source = shared / "source.sqlite"
+    with closing(sqlite3.connect(source)) as conn:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        conn.executescript("""
+            CREATE TABLE marker (value TEXT);
+            INSERT INTO marker VALUES ('checkpointed row');
+            CREATE TABLE Teams (abbreviation, team_id);
+            CREATE TABLE TeamBox (game_id, team_id, pts);
+            CREATE TABLE Games (game_id, date_time_utc, season, home_team, away_team,
+                                status, season_type);
+        """)
+    assert {path.name for path in shared.iterdir()} == {source.name}
+    monkeypatch.setenv("DATABASE_PATH", str(source))
+    return source
+
+
+def _source_contents(source):
+    return {p.name: p.read_bytes() for p in source.parent.iterdir()}
+
+
+@pytest.mark.parametrize("public_cli", (False, True), ids=("helper", "cli"))
+@pytest.mark.parametrize("pending", (False, True), ids=("clean_wal", "pending_wal"))
+def test_game_database_snapshot_never_changes_source(job, wal_source, public_cli, pending):
+    from src.phase5.training_workspace import snapshot_database
+
+    source = wal_source
+    target = job / "phase5-inputs/training.sqlite"
+    if public_cli:
+        checkpoint = job / "checkpoints/phase5/l2_best.pt"
+        checkpoint.parent.mkdir(parents=True)
+        checkpoint.touch()
+        vectors = job / "data/l2_cache/l1_vectors"
+        vectors.mkdir(parents=True)
+        (vectors / "7.npz").touch()
+
+    def run_snapshot():
+        before = _source_contents(source)
+        if public_cli:
+            result = cli("build_phase5_cache", "--test", "1")
+            assert result.returncode == 2, result.stderr
+            assert result.stdout == ""
+            expected = ("Phase5 source database has SQLite sidecars" if pending
+                        else "No Phase5 training games found")
+            assert f"error: {expected}" in result.stderr
+            assert str(source) in result.stderr
+        elif pending:
+            with pytest.raises(ValueError, match="Phase5 source database has SQLite sidecars"):
+                snapshot_database(source, target)
+        else:
+            snapshot_database(source, target)
+        assert _source_contents(source) == before
+        if pending:
+            assert not target.exists()
+        else:
+            with closing(sqlite3.connect(target)) as conn:
+                assert conn.execute("SELECT value FROM marker").fetchall() == [("checkpointed row",)]
+        assert not (job / "data/phase5_games").exists()
+
+    if pending:
+        with closing(sqlite3.connect(source)) as writer:
+            writer.execute("INSERT INTO marker VALUES ('committed to WAL')")
+            writer.commit()
+            wal = source.with_name(source.name + "-wal")
+            assert wal.stat().st_size > 0
+            run_snapshot()
+            assert writer.execute("SELECT count(*) FROM marker").fetchone() == (2,)
+    else:
+        run_snapshot()
+
+
+def test_snapshot_rejects_change_during_copy(job, wal_source, monkeypatch):
+    from src.phase5.training_workspace import snapshot_database
+
+    target = job / "phase5-inputs/training.sqlite"
+    copyfileobj = shutil.copyfileobj
+
+    def copy_then_commit(src, dst, *args, **kwargs):
+        copyfileobj(src, dst, *args, **kwargs)
+        with closing(sqlite3.connect(wal_source)) as writer:
+            writer.execute("UPDATE marker SET value = 'changed during snapshot'")
+            writer.commit()
+
+    monkeypatch.setattr(shutil, "copyfileobj", copy_then_commit)
+    with pytest.raises(ValueError, match="Phase5 source database changed during snapshot"):
+        snapshot_database(wal_source, target)
+    assert set(_source_contents(wal_source)) == {wal_source.name}
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("script", SCRIPTS)

@@ -6,8 +6,10 @@ same workspace; the trainer does not activate or publish artifacts.
 """
 
 import os
+import shutil
 import sqlite3
 import stat
+import tempfile
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,12 +80,71 @@ def read_only_sqlite(path: Path, *, static_cache: bool = False) -> sqlite3.Conne
     return sqlite3.connect(uri, uri=True)
 
 
+def _sqlite_sidecars(path: Path) -> list[Path]:
+    candidates = (path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    return [candidate for candidate in candidates if os.path.lexists(candidate)]
+
+
+def _file_version(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def snapshot_database(source: Path, target: Path) -> None:
-    """Reuse the pipeline's WAL-enabled readers on a job-local SQLite backup."""
-    require_file(source)
+    """Copy a quiescent database without ever opening it via SQLite.
+
+    Even SQLite mode=ro can create WAL sidecars. This is a guarded file copy,
+    not a live SQLite read transaction: an active writer must be stopped or
+    supply a separate consistent backup with no sidecars.
+    """
+    source = require_file(source).resolve()
+    if target.resolve() == source or (target.exists() and target.samefile(source)):
+        raise ValueError(f"Phase5 snapshot target must differ from its source: {source}")
+    changed = f"Phase5 source database changed during snapshot; retry with a quiescent database: {source}"
+    version = _file_version(source.stat())
+
+    def check_source() -> None:
+        sidecars = _sqlite_sidecars(source)
+        if sidecars:
+            names = ", ".join(path.name for path in sidecars)
+            raise ValueError(
+                f"Phase5 source database has SQLite sidecars ({names}); close/checkpoint it "
+                f"or provide a consistent backup: {source}"
+            )
+        try:
+            current = _file_version(source.stat())
+        except FileNotFoundError as exc:
+            raise ValueError(changed) from exc
+        if current != version:
+            raise ValueError(changed)
+
+    check_source()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with closing(read_only_sqlite(source)) as src, closing(sqlite3.connect(target)) as dst:
-        src.backup(dst)
+    with tempfile.TemporaryDirectory(prefix="snapshot-", dir=target.parent) as tmp:
+        copied = Path(tmp) / "copy.sqlite"
+        with source.open("rb") as src:
+            if _file_version(os.fstat(src.fileno())) != version:
+                raise ValueError(changed)
+            with copied.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+            check_source()
+            src.seek(0)
+            with copied.open("rb") as dst:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if chunk != dst.read(1024 * 1024):
+                        raise ValueError(changed)
+                    if not chunk:
+                        break
+        check_source()
+        # SQLite may make WAL/SHM files here, but only in the private scratch
+        # directory. Check the copied image before making it available to B/C.
+        with closing(read_only_sqlite(copied)) as conn:
+            if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                raise ValueError(f"Phase5 database snapshot failed SQLite integrity validation: {source}")
+        check_source()
+        if _sqlite_sidecars(target):
+            raise ValueError(f"Phase5 snapshot target still has SQLite sidecars: {target}")
+        copied.replace(target)
 
 
 @dataclass(frozen=True)
