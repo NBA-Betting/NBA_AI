@@ -48,7 +48,7 @@ def _invalid_constant(value):
     raise ValueError(f'invalid JSON constant: {value}')
 
 
-def create_forecast_api(job_service: ForecastJobService) -> Blueprint:
+def create_forecast_api(job_service: ForecastJobService, *, private_operations=()) -> Blueprint:
     """Expose job submit/list/detail under /api/forecast/jobs.
 
     Register on a loopback server without middleware that rewrites WSGI peer,
@@ -87,6 +87,8 @@ def create_forecast_api(job_service: ForecastJobService) -> Blueprint:
                               object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
             if not isinstance(body, dict) or set(body) != {'operation', 'params'}:
                 raise InvalidJob('invalid job object')
+            if body['operation'] in private_operations:
+                raise InvalidJob('operation requires the Config API')
             run_id = job_service.submit(body['operation'], body['params'])
         except RequestEntityTooLarge:
             return jsonify(error='body_too_large'), 413

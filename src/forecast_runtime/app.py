@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 import stat
+import sqlite3
 
 from src.forecast_jobs.service import ForecastJobService, JobServiceUnavailable
 from src.forecast_runtime.activation import BundleLayout, activation_operation, active_bundle_paths
@@ -56,6 +57,7 @@ class ForecastRuntime:
         self._catalog = catalog
         self._resolve_bundles = resolve_bundles
         self._owner = None
+        self.config_runtime = None
 
     def selected_bundles(self) -> dict[str, Path]:
         """Resolve and validate the currently published bundles without starting the worker."""
@@ -67,14 +69,20 @@ class ForecastRuntime:
         try:
             self._owner = _take_owner_lock(self._private_root)
             self.service.start()
-        except (OSError, JobServiceUnavailable):
+            if self.config_runtime is not None:
+                self.config_runtime.start()
+        except (OSError, JobServiceUnavailable, sqlite3.Error, RuntimeError):
             self.close()
             logging.getLogger(__name__).warning("Forecast job worker is unavailable.")
 
     def close(self) -> None:
         if self._owner is not None:
             try:
-                self.service.close()
+                try:
+                    if self.config_runtime is not None:
+                        self.config_runtime.close()
+                finally:
+                    self.service.close()
             finally:
                 self._owner.close()
                 self._owner = None
@@ -88,6 +96,8 @@ class ForecastRuntime:
 
 
 def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime:
+    from src.config import config
+    from src.config_runtime import runtime as settings
     from src.forecast_jobs.predictions import prediction_operation
     from src.forecast_runtime.phase5 import phase5_bundle_layout, phase5_catalog, phase5_operation
     from src.forecast_runtime.training import training_catalog, training_operations
@@ -107,11 +117,13 @@ def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime
     def selected():
         return active_bundle_paths(private_root, layouts)
 
+    db_path = config['database']['path']
     service = ForecastJobService(private_root, {
         **training_operations(),
         "train_phase5": phase5_operation(),
         "activate": activation_operation(private_root, get_job, layouts),
         "generate_predictions": prediction_operation(resolve_bundles=selected),
+        **settings.operations(private_root, db_path, get_job, layouts),
     })
 
     def catalog():
@@ -125,4 +137,6 @@ def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime
              "enabled": True, "unavailable_reason": None, "fields": []},
         ]
 
-    return ForecastRuntime(private_root, service, catalog, resolve_bundles=selected)
+    runtime = ForecastRuntime(private_root, service, catalog, resolve_bundles=selected)
+    runtime.config_runtime = settings.ConfigRuntime(service, private_root, db_path, layouts)
+    return runtime

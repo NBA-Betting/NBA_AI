@@ -44,6 +44,8 @@ def test_tick_claims_only_latest_due(runtime, frequency, date, time, when, due):
     jobs, schedules, entered, release = runtime
     schedule = schedules.create(date, time, frequency)
     assert schedule["timezone"] == "Eastern Time"
+    assert schedules.next_due_at(schedule, instant("2025-01-01T00:00")) is not None
+    assert schedules.next_due_at(schedule, instant(when)) == instant(due).isoformat()
     assert schedules.tick(instant("2025-01-01T00:00")) == []
     jobs.close()
     jobs.start()
@@ -73,6 +75,13 @@ def test_tick_claims_only_latest_due(runtime, frequency, date, time, when, due):
     assert schedules.get(schedule["id"])["state"] == ("completed" if frequency == "once" else "active")
     jobs.start()
     assert schedules.tick(instant(when)) == []
+    next_due = schedules.next_due_at(schedules.get(schedule["id"]), instant(when))
+    if frequency == "once":
+        assert next_due is None
+    elif frequency == "monthly" and due.startswith("2026-02"):
+        assert next_due == instant("2026-03-31T13:00").isoformat()
+    else:
+        assert datetime.fromisoformat(next_due) > instant(when)
     if frequency == "monthly" and due.startswith("2026-02"):
         march, = schedules.tick(instant("2026-03-31T15:00"))
         newest, february = schedules.history(schedule["id"])

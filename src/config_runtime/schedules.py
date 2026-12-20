@@ -113,6 +113,34 @@ class UpdateSchedules:
         )}
         return snapshot | {"state": state, "timezone": EASTERN_LABEL}
 
+    @staticmethod
+    def next_due_at(schedule: dict, now: datetime | None = None) -> str | None:
+        if schedule['state'] in {'paused', 'completed'}:
+            return None
+        now = now if now is not None else datetime.now(timezone.utc)
+        due = _latest_due(schedule, now)
+        last = schedule['last_due_at']
+        if due is not None and (last is None or due > datetime.fromisoformat(last)):
+            return due.isoformat()
+        if schedule['frequency'] == 'once' and last is not None:
+            return None
+        anchor = date.fromisoformat(schedule['date'])
+        clock = time.fromisoformat(schedule['time'])
+        previous = max((stamp for stamp in (due, datetime.fromisoformat(last) if last else None)
+                        if stamp is not None), default=None)
+        if previous is None:
+            return _occurrence(anchor, clock).isoformat()
+        day = previous.astimezone(get_eastern_tz()).date()
+        try:
+            if schedule['frequency'] == 'monthly':
+                year, month = (day.year + 1, 1) if day.month == 12 else (day.year, day.month + 1)
+                day = date(year, month, min(anchor.day, monthrange(year, month)[1]))
+            else:
+                day += timedelta(days=1 if schedule['frequency'] == 'daily' else 7)
+            return _occurrence(day, clock).isoformat()
+        except (OverflowError, ValueError):
+            return None
+
     def list(self) -> list[dict]:
         with self._jobs._db("ro") as db:
             return [self._snapshot(row) for row in db.execute(

@@ -26,6 +26,8 @@ from datetime import datetime, timedelta
 from flask import Flask, flash, jsonify, render_template, request
 
 from src.config import config
+from src.config_runtime.api import create_config_api
+from src.config_runtime.runtime import PRIVATE_OPERATIONS
 from src.forecast_jobs.api import _loopback, _origin, create_forecast_api
 from src.forecast_jobs.predictions import _validate as validate_prediction_params
 from src.forecast_runtime.app import create_forecast_runtime
@@ -73,7 +75,8 @@ def create_app(predictor, *, forecast_runtime=None):
         forecast_runtime = create_forecast_runtime()
     app.extensions["forecast"] = forecast_runtime
     app.register_blueprint(forecast_bp)
-    app.register_blueprint(create_forecast_api(forecast_runtime.service))
+    app.register_blueprint(create_forecast_api(forecast_runtime.service, private_operations=PRIVATE_OPERATIONS))
+    app.register_blueprint(create_config_api(getattr(forecast_runtime, 'config_runtime', None)))
 
     @app.get("/api/forecast/catalog")
     def forecast_catalog():

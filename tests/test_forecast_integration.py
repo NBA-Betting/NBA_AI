@@ -40,12 +40,11 @@ def test_forecast_is_registered_beside_legacy_pages(forecast_app):
     for path in ("/config", "/config?section=scheduled"):
         page = client.get(path)
         assert page.status_code == 200
-        assert b'/api/forecast/' not in page.data
-    for path in ("/forecast", "/config?section=forecast"):
-        page = client.get(path)
-        assert page.status_code == 200
-        assert b'data-catalog-url="/api/forecast/catalog"' in page.data
-        assert b'data-jobs-url="/api/forecast/jobs"' in page.data
+        assert b'/api/config/state' in page.data
+    page = client.get('/forecast')
+    assert page.status_code == 200
+    assert b'data-catalog-url="/api/forecast/catalog"' in page.data
+    assert b'data-jobs-url="/api/forecast/jobs"' in page.data
     for path in ("/", "/dashboard"):
         existing = client.get(path)
         assert existing.status_code == 200
@@ -132,11 +131,15 @@ def test_normal_launcher_locks_root_and_closes_service_on_exit(tmp_path, monkeyp
     from flask import Flask
     import start_app
     from src.forecast_runtime import app as composition, phase5, training
+    from src.config_runtime.runtime import ConfigRuntime
 
     root = tmp_path / "forecast"
     monkeypatch.setattr(composition, "_PRIVATE_ROOT", root)
     monkeypatch.setattr(training, "_unavailable_reason", lambda _trainer: None)
     monkeypatch.setattr(phase5, "_unavailable_reason", lambda: None)
+    # This launcher test substitutes the entire job-service startup below.
+    monkeypatch.setattr(ConfigRuntime, 'start', lambda _runtime: None)
+    monkeypatch.setattr(ConfigRuntime, 'close', lambda _runtime: None)
     monkeypatch.setattr(start_app, "setup_logging", lambda log_level: None)
     monkeypatch.setattr(sys, "argv", ["start_app.py", "--predictor", "Baseline"])
     events = []
@@ -193,7 +196,9 @@ def test_normal_composition_activates_phase5_and_resolves_selected_predictions(t
     assert not root.exists()
     service_root, operations = service_builder.call_args.args
     assert service_root == root
-    assert set(operations) == rows.keys()
+    from src.config_runtime.runtime import PRIVATE_OPERATIONS
+
+    assert set(operations) == set(rows) | set(PRIVATE_OPERATIONS)
 
     run_id = "a" * 32
     bundle = root / "runs" / run_id / "artifacts" / "phase5"
