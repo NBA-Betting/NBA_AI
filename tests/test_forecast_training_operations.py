@@ -169,9 +169,14 @@ def wal_source(tmp_path):
 
 
 def fake_child(monkeypatch, source, script):
+    import src
+
     database = ModuleType('src.database')
     database.DB_PATH = str(source)
     monkeypatch.setitem(sys.modules, 'src.database', database)
+    # The child entry point uses `from src import database`, which can reuse a
+    # package attribute populated by another test before this fake child runs.
+    monkeypatch.setattr(src, 'database', database, raising=False)
     monkeypatch.setattr(sys, 'path', list(sys.path))
     monkeypatch.setattr(sys, 'argv', list(sys.argv))
     monkeypatch.setattr(runpy, 'run_path', lambda *args, **kwargs: script(database, *args, **kwargs))
