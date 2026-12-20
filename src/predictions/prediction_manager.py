@@ -20,6 +20,7 @@ Usage:
 """
 
 import argparse
+from contextlib import nullcontext
 import importlib
 import inspect
 import json
@@ -174,7 +175,8 @@ def make_pre_game_predictions(game_ids, predictor_name=None, save=True, skipped=
 
 
 @log_execution_time(average_over="predictions")
-def save_predictions(predictions, predictor_name, db_path=DB_PATH):
+def save_predictions(predictions, predictor_name, db_path=DB_PATH, *, connection=None,
+                     publication_time=None):
     """
     Save predictions to the Predictions table.
     Predictions for games that have started are allowed (backtests), but never
@@ -184,6 +186,9 @@ def save_predictions(predictions, predictor_name, db_path=DB_PATH):
     predictions (dict): The predictions to save.
     predictor_name (str): The name of the predictor.
     db_path (str): The path to the SQLite database file. Defaults to DB_PATH from config.
+    connection: Optional caller-owned transaction for explicit publication. The caller
+        must check fixture eligibility while holding the writer lock.
+    publication_time: UTC timestamp used by that eligibility check, if publishing.
 
     Returns:
     None
@@ -195,10 +200,11 @@ def save_predictions(predictions, predictor_name, db_path=DB_PATH):
     logging.debug(
         f"Saving {len(predictions)} predictions for predictor '{predictor_name}'..."
     )
-    prediction_datetime = pd.Timestamp.now(tz="UTC")
+    prediction_datetime = (pd.Timestamp(publication_time) if publication_time is not None
+                           else pd.Timestamp.now(tz="UTC"))
     prediction_datetime_str = prediction_datetime.strftime("%Y-%m-%d %H:%M:%S")
 
-    with get_db(db_path) as conn:
+    with (get_db(db_path) if connection is None else nullcontext(connection)) as conn:
         cursor = conn.cursor()
 
         # Validate prediction times against game start times
@@ -295,20 +301,39 @@ def save_predictions(predictions, predictor_name, db_path=DB_PATH):
         published_history_time = prediction_datetime.strftime("%Y-%m-%d %H:%M:%S.%f")
         pre_tip = [
             (row[0], row[1], published_history_time, row[3])
-            if PREDICTION_RUN_KEY in predictions[row[0]] else row
+            if publication_time is not None or PREDICTION_RUN_KEY in predictions[row[0]] else row
             for row in data
             if row[0] in game_times and game_times[row[0]] > prediction_datetime
         ]
+        if publication_time is not None:
+            # Use sub-microsecond slots for distinct drafts with the same
+            # publication instant. Never silently discard explicit history.
+            unique_pre_tip = []
+            for game_id, predictor, stamp, payload in pre_tip:
+                taken = {row[0] for row in cursor.execute(
+                    """SELECT prediction_datetime FROM PredictionLog
+                       WHERE game_id=? AND predictor=? AND prediction_datetime GLOB ?""",
+                    (game_id, predictor, stamp + "*"),
+                )}
+                if stamp in taken:
+                    base = stamp
+                    for slot in range(1, 1000):
+                        stamp = f"{base}{slot:03d}"
+                        if stamp not in taken:
+                            break
+                    else:
+                        raise ValueError("No available publication history timestamp.")
+                unique_pre_tip.append((game_id, predictor, stamp, payload))
+            pre_tip = unique_pre_tip
+        insert = "INSERT" if publication_time is not None else "INSERT OR IGNORE"
         cursor.executemany(
-            """
-            INSERT OR IGNORE INTO PredictionLog
+            f"""
+            {insert} INTO PredictionLog
             SELECT ?, ?, ?, ?, b.espn_current_spread, b.espn_current_total
             FROM (SELECT 1) LEFT JOIN Betting b ON b.game_id = ?
             """,
             [(*row, row[0]) for row in pre_tip],
         )
-
-        conn.commit()
 
     logging.debug("Predictions saved successfully.")
     if data:

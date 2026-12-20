@@ -1,5 +1,6 @@
 """Build the per-job predictor overlay inside the Forecast child process."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 from shutil import copyfile
@@ -57,17 +58,12 @@ def _model_paths(model: str, root: Path, scratch: Path):
     return {"bundle_root": str(root), "vectors_dir": str(vectors)}
 
 
-def run_selected_pre_game(season: str, payload: str, *, forecast_days: int = 1) -> dict:
-    """Run only in the isolated child; payload comes from the server resolver."""
-    from src.pipeline.orchestrator import PipelineOrchestrator
+@contextmanager
+def selected_predictor_overlay(bundles: dict[str, Path]):
+    """Temporarily configure verified bundles, only in a dedicated child."""
     from src.predictions import prediction_manager
 
-    bundles = bundle_arguments({key: Path(value) for key, value in json.loads(payload).items()})
-    selected = frozenset(_MODEL_NAMES[key] for key in bundles)
-    run_ids = (
-        {_MODEL_NAMES[key]: bundle_run_id(Path(root)) for key, root in bundles.items()}
-        if forecast_days == FORECAST_DAYS else None
-    )
+    bundles = bundle_arguments(bundles)
     original = prediction_manager.PREDICTORS_CONFIG
     with TemporaryDirectory(prefix="forecast-inference-") as scratch:
         overlay = dict(original)
@@ -78,9 +74,24 @@ def run_selected_pre_game(season: str, payload: str, *, forecast_days: int = 1) 
         # original config, individual predictor entries, or the environment.
         prediction_manager.PREDICTORS_CONFIG = overlay
         try:
-            return PipelineOrchestrator(
-                season=season, selected_predictors=selected, forecast_days=forecast_days,
-                forecast_run_ids=run_ids,
-            ).run_pre_game(dry_run=False)
+            yield
         finally:
             prediction_manager.PREDICTORS_CONFIG = original
+
+
+def run_selected_pre_game(season: str, payload: str, *, forecast_days: int = 1) -> dict:
+    """Run only in the isolated child; payload comes from the server resolver."""
+    from src.pipeline.orchestrator import PipelineOrchestrator
+
+    bundles = {key: Path(value) for key, value in json.loads(payload).items()}
+    bundle_arguments(bundles)
+    selected = frozenset(_MODEL_NAMES[key] for key in bundles)
+    run_ids = (
+        {_MODEL_NAMES[key]: bundle_run_id(root) for key, root in bundles.items()}
+        if forecast_days == FORECAST_DAYS else None
+    )
+    with selected_predictor_overlay(bundles):
+        return PipelineOrchestrator(
+            season=season, selected_predictors=selected, forecast_days=forecast_days,
+            forecast_run_ids=run_ids,
+        ).run_pre_game(dry_run=False)

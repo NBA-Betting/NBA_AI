@@ -166,6 +166,29 @@ def _write_manifest(root: Path, entries: dict[str, dict[str, str]]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+class UnsuccessfulTrainingRun(ValueError):
+    """The run ID does not identify a succeeded training job."""
+
+
+def resolve_training_bundle(
+    private_root: Path,
+    get_job: Callable[[str], Mapping[str, Any] | None],
+    layouts: Mapping[str, BundleLayout],
+    run_id: str,
+) -> tuple[str, BundleLayout, Path]:
+    """Resolve a succeeded training job and its validated private bundle, without activating it."""
+    if not _is_run_id(run_id):
+        raise ValueError("A valid training run ID is required.")
+    job = get_job(run_id)
+    if job is None or job.get("run_id") != run_id or job.get("state") != "succeeded":
+        raise UnsuccessfulTrainingRun("activation requires a succeeded training run")
+    operation = job.get("operation")
+    layout = layouts.get(operation) if isinstance(operation, str) else None
+    if layout is None:
+        raise ValueError("activation requires an allowlisted training operation")
+    return operation, layout, _bundle_path(_private_root(private_root), run_id, layout)
+
+
 def activation_operation(
     private_root: Path,
     get_job: Callable[[str], Mapping[str, Any] | None],
@@ -181,14 +204,7 @@ def activation_operation(
     allowlist = dict(layouts)
 
     def run(_context: JobContext, run_id: str) -> None:
-        job = get_job(run_id)
-        if job is None or job.get("run_id") != run_id or job.get("state") != "succeeded":
-            raise ValueError("activation requires a succeeded training run")
-        operation = job.get("operation")
-        layout = allowlist.get(operation) if isinstance(operation, str) else None
-        if layout is None:
-            raise ValueError("activation requires an allowlisted training operation")
-        _bundle_path(root, run_id, layout)
+        operation, layout, _ = resolve_training_bundle(root, get_job, allowlist, run_id)
         entries = _read_manifest(root, allowlist)
         entries[layout.model] = {"operation": operation, "run_id": run_id}
         _write_manifest(root, entries)
