@@ -47,18 +47,18 @@
         <table class="table games-table">
             <thead>
                 <tr>
-                    <th rowspan="2"></th> <!-- Time / status -->
-                    <th rowspan="2">Home</th>
-                    <th rowspan="2">Away</th>
-                    <th rowspan="2" class="text-center d-none d-sm-table-cell">Line</th>
-                    <th colspan="2" class="text-center">Score</th>
-                    <th colspan="2" class="text-center">Predictions</th>
+                    <th scope="col" rowspan="2">Time / status</th>
+                    <th scope="col" rowspan="2">Home team</th>
+                    <th scope="col" rowspan="2">Away team</th>
+                    <th scope="col" rowspan="2" class="text-center d-none d-sm-table-cell">Betting line</th>
+                    <th scope="colgroup" colspan="2" class="text-center">Game score</th>
+                    <th scope="colgroup" colspan="2" class="text-center">Forecast</th>
                 </tr>
                 <tr>
-                    <th class="text-center">Home</th>
-                    <th class="text-center">Away</th>
-                    <th class="text-center">Spread</th>
-                    <th class="text-center">Winner</th>
+                    <th scope="col" class="text-center">Home</th>
+                    <th scope="col" class="text-center">Away</th>
+                    <th scope="col" class="text-center">Predicted margin</th>
+                    <th scope="col" class="text-center">Likely winner</th>
                 </tr>
             </thead>
             <tbody id="gamesTableBody">

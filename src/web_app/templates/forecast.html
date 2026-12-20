@@ -8,33 +8,44 @@
 {% block content %}
 <main id="forecast" class="container my-4"
     data-catalog-url="{{ request.script_root }}/api/forecast/catalog"
-    data-jobs-url="{{ request.script_root }}/api/forecast/jobs">
+    data-jobs-url="{{ request.script_root }}/api/forecast/jobs"
+    data-upcoming-url="{{ request.script_root }}/api/forecast/upcoming?season=Current">
     <h1>Forecast</h1>
-    <p class="text-muted">Train models, manage saved runs, and generate predictions with active models.
-        Training does not activate a model.</p>
-    <noscript><p>JavaScript is required to manage forecast jobs.</p></noscript>
+    <p class="text-muted">Compare how published models see each upcoming NBA matchup.</p>
+    <noscript><p>JavaScript is required to view predictions and manage forecast jobs.</p></noscript>
 
-    <p id="forecast-catalog-status" role="status"></p>
-    <p id="forecast-catalog-error" role="alert" class="forecast-error text-danger"></p>
-    <p id="forecast-submit-status" role="status"></p>
-    <p id="forecast-submit-error" role="alert" class="forecast-error text-danger"></p>
-
-    <section class="mb-4" aria-labelledby="forecast-training-title">
-        <h2 id="forecast-training-title" class="h4">Train models</h2>
-        <div id="forecast-training" class="row g-3"></div>
+    <section class="mb-4" aria-labelledby="forecast-upcoming-title">
+        <h2 id="forecast-upcoming-title" class="h4">Upcoming games</h2>
+        <p class="text-muted">Today and the next six days. Tipoff times are Eastern.</p>
+        <p id="forecast-published-models"></p>
+        <p id="forecast-upcoming-status" role="status"></p>
+        <p id="forecast-upcoming-error" role="alert" class="forecast-error text-danger"></p>
+        <div id="forecast-games" class="forecast-games"></div>
     </section>
 
     <section class="mb-4" aria-labelledby="forecast-prediction-title">
         <h2 id="forecast-prediction-title" class="h4">Generate predictions</h2>
+        <p class="text-muted">Generate win probabilities for upcoming games using your published models.</p>
+        <p id="forecast-catalog-status" role="status"></p>
+        <p id="forecast-catalog-error" role="alert" class="forecast-error text-danger"></p>
         <div id="forecast-prediction" class="row g-3"></div>
+        <p id="forecast-submit-status" role="status" class="mt-2"></p>
+        <p id="forecast-submit-error" role="alert" class="forecast-error text-danger"></p>
     </section>
 
-    <section class="card" aria-labelledby="forecast-jobs-title">
+    <p id="forecast-jobs-status" role="status"></p>
+    <p id="forecast-jobs-error" role="alert" class="forecast-error text-danger"></p>
+    <p id="forecast-detail-error" role="alert" class="forecast-error text-danger"></p>
+    <details class="forecast-management mb-4">
+        <summary class="fw-semibold">Manage models and view recent jobs</summary>
+        <section class="my-3" aria-labelledby="forecast-training-title">
+            <h2 id="forecast-training-title" class="h4">Train models</h2>
+            <p class="text-muted">Training does not publish a model. To publish one, activate a successful training run below.</p>
+            <div id="forecast-training" class="row g-3"></div>
+        </section>
+        <section class="card" aria-labelledby="forecast-jobs-title">
         <div class="card-body">
             <h2 id="forecast-jobs-title" class="h4">Recent jobs</h2>
-            <p id="forecast-jobs-status" role="status"></p>
-            <p id="forecast-jobs-error" role="alert" class="forecast-error text-danger"></p>
-            <p id="forecast-detail-error" role="alert" class="forecast-error text-danger"></p>
             <label for="forecast-job-select" class="form-label">Job</label>
             <select id="forecast-job-select" class="form-select mb-3">
                 <option value="">Select a job to view details</option>
@@ -49,7 +60,8 @@
             <button id="forecast-activate" type="button" class="btn btn-outline-primary"
                 aria-disabled="true" aria-describedby="forecast-activation-note">Activate training run</button>
         </div>
-    </section>
+        </section>
+    </details>
 </main>
 {% endblock %}
 

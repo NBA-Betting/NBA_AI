@@ -52,6 +52,15 @@ def test_forecast_is_registered_beside_legacy_pages(forecast_app):
     assert not root.exists()
 
 
+def test_games_table_explains_schedule_and_forecast_columns(forecast_app):
+    client, _root, _rows = forecast_app
+    response = client.get('/')
+    assert response.status_code == 200
+    for label in (b'Time / status', b'Home team', b'Away team', b'Betting line',
+                  b'Game score', b'Forecast', b'Predicted margin', b'Likely winner'):
+        assert label + b'</th>' in response.data
+
+
 def test_catalog_and_jobs_reads_do_not_start_or_initialize_the_store(forecast_app):
     client, root, rows = forecast_app
     catalog = client.get("/api/forecast/catalog", headers={"Origin": "https://other.test"})

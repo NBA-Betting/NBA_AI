@@ -123,9 +123,11 @@ Visit `http://localhost:5000` to view games and predictions. The dashboard is at
 
 ### Forecast jobs
 
-Open the **Forecast** tab at `/forecast` to choose a model, configure its training options, and follow the job's progress and logs. The catalog marks unavailable trainers when local prerequisites such as CUDA, packages, or caches are missing. This is a local-only interface; keep the server on loopback and submit jobs from the page itself.
+Open **Forecast** at `/forecast` to see the upcoming slate and each published model’s win probabilities. Forecast covers the rest of today and the following six dates in Eastern Time, for the current season by default. Started, postponed and preseason games are excluded. For legacy models, Forecast can build provisional inputs from completed games when a future matchup has no saved features. It does not finalize those inputs. A scheduled game can still appear without a prediction if usable history is missing; missing inputs are not presented as equal odds.
 
-Training writes artifacts under the private `.forecast_jobs/` directory, not over the existing models. When a training run succeeds, select it and confirm **Activate training run** to use its bundle in future Forecast predictions. **Generate predictions** queues the pre-game prediction pipeline for the chosen season and uses the currently selected bundles; it is separate from training and activation. Existing Games and Dashboard views are unchanged.
+In the model management section, train a model and then select its successful job and confirm **Activate training run** to publish it. Training writes artifacts to `.forecast_jobs/`, not over the existing models. Select **Generate predictions** to use the published run(s). After publishing a replacement, results from the previous run are not displayed as if they came from the replacement. Publishing and generating remain separate steps. Games and Dashboard still use their existing predictor configuration; the standalone daily pipeline keeps its today-only window.
+
+The catalog explains unavailable trainers (for example, missing CUDA, packages, or caches). This is a local-only interface; keep the server on loopback and submit jobs from the page itself.
 
 The normal `start_app.py` launcher owns one local Forecast worker, including when using `--debug`. The app factory does not start a worker. Jobs run serially; closing the app waits for the running job, and queued jobs are kept for the next launch.
 

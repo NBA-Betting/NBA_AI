@@ -61,3 +61,19 @@ def test_forecast_page_exposes_accessible_sections_and_serves_assets(app):
     for asset in ("/static/css/forecast.css", "/static/js/forecast.js"):
         assert asset in page
         assert client.get(asset).status_code == 200
+
+
+def test_upcoming_results_and_generation_precede_collapsed_management(app):
+    from src.web_app.forecast import forecast_bp
+
+    app.register_blueprint(forecast_bp)
+    response = app.test_client().get("/forecast", environ_overrides={"SCRIPT_NAME": "/nba"})
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert 'data-upcoming-url="/nba/api/forecast/upcoming?season=Current"' in page
+    assert 'id="forecast-upcoming-status" role="status"' in page
+    assert 'id="forecast-upcoming-error" role="alert"' in page
+    assert '<details class="forecast-management' in page
+    assert page.index('id="forecast-games"') < page.index('id="forecast-prediction"')
+    assert page.index('id="forecast-prediction"') < page.index('<details class="forecast-management')
+    assert page.index('<details class="forecast-management') < page.index('id="forecast-training"')
