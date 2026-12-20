@@ -167,6 +167,17 @@ To retrain the legacy models on updated data:
 python scripts/train_legacy_models.py --cutoff-date 2026-03-31
 ```
 
+The legacy trainer writes to the active `models/` directory by default. To save
+candidate models separately, use `--output-dir`:
+
+```bash
+python scripts/train_legacy_models.py --output-dir candidate-models --epochs 20 --patience 5 --xgb-trials 10
+```
+
+`--epochs` and `--patience` apply to MLP (defaults: 200 and 25).
+`--xgb-trials` applies to XGBoost (default: 50). Saving to a separate directory
+does not activate those models.
+
 ---
 
 *This is a personal side project provided "as is" with no guarantees of quality, functionality, or ongoing maintenance. Nothing here is betting advice. The MIT license covers the code only; game and betting data come from NBA.com, ESPN and Covers, belong to them, and are shared for personal, non-commercial research.*
