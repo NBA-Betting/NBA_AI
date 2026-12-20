@@ -25,6 +25,8 @@ from datetime import datetime, timedelta
 from flask import Flask, flash, jsonify, render_template, request
 
 from src.config import config
+from src.forecast_jobs.api import _loopback, _origin, create_forecast_api
+from src.forecast_runtime.app import create_forecast_runtime
 from src.games_api.api import api as api_blueprint
 from src.games_api.games import (
     get_game_counts_by_date,
@@ -32,6 +34,7 @@ from src.games_api.games import (
     get_games_for_date,
 )
 from src.web_app.dashboard import dashboard as dashboard_blueprint
+from src.web_app.forecast import forecast_bp
 from src.utils import validate_date_format
 from src.web_app.game_data_processor import get_user_datetime, process_game_data
 
@@ -40,12 +43,13 @@ DB_PATH = config["database"]["path"]
 WEB_APP_SECRET_KEY = config["web_app"]["secret_key"]
 
 
-def create_app(predictor):
+def create_app(predictor, *, forecast_runtime=None):
     """
     Initializes and configures the Flask application.
 
     Args:
         predictor (str): A predictor used for generating game predictions.
+        forecast_runtime: Optional isolated Forecast runtime. The factory does not start it.
 
     Returns:
         Flask: The configured Flask application instance.
@@ -61,6 +65,20 @@ def create_app(predictor):
 
     # Register the dashboard blueprint
     app.register_blueprint(dashboard_blueprint)
+
+    if forecast_runtime is None:
+        forecast_runtime = create_forecast_runtime()
+    app.extensions["forecast"] = forecast_runtime
+    app.register_blueprint(forecast_bp)
+    app.register_blueprint(create_forecast_api(forecast_runtime.service))
+
+    @app.get("/api/forecast/catalog")
+    def forecast_catalog():
+        # Reuse the jobs API's WSGI peer and Host checks. A GET needs no Origin.
+        if (_origin(request.scheme, request.environ.get("HTTP_HOST", "")) is None
+                or not _loopback(request.remote_addr or "")):
+            return jsonify(error="unsafe_request"), 403
+        return jsonify(operations=forecast_runtime.catalog())
 
     @app.route("/")
     def home():

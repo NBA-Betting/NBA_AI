@@ -12,6 +12,9 @@
 
 # Legacy models are tracked (Baseline, Linear, Tree, MLP, Ensemble)
 
+# Private Forecast job store and staged artifacts
+/.forecast_jobs/
+
 # Pipeline logs
 /logs/*
 !/logs/.gitkeep

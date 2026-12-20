@@ -23,6 +23,8 @@ Options:
 
 import argparse
 
+from werkzeug.serving import is_running_from_reloader
+
 from src.config import config
 from src.logging_config import setup_logging
 from src.web_app.app import create_app
@@ -93,8 +95,16 @@ def main():
     # Create the Flask app
     app = create_app(predictor=predictor)
 
-    # Run the app
-    app.run(debug=debug_mode, port=args.port)
+    # The debug reloader supervisor does not serve requests or own the store.
+    runtime = app.extensions.get("forecast")
+    owns_worker = runtime is not None and (not debug_mode or is_running_from_reloader())
+    try:
+        if owns_worker:
+            runtime.start()
+        app.run(debug=debug_mode, port=args.port)
+    finally:
+        if owns_worker:
+            runtime.close()
 
 
 if __name__ == "__main__":

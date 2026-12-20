@@ -121,6 +121,14 @@ python start_app.py --port 5001
 
 Visit `http://localhost:5000` to view games and predictions. The dashboard is at `/dashboard`.
 
+### Forecast jobs
+
+Open the **Forecast** tab at `/forecast` to choose a model, configure its training options, and follow the job's progress and logs. The catalog marks unavailable trainers when local prerequisites such as CUDA, packages, or caches are missing. This is a local-only interface; keep the server on loopback and submit jobs from the page itself.
+
+Training writes artifacts under the private `.forecast_jobs/` directory, not over the existing models. When a training run succeeds, select it and confirm **Activate training run** to use its bundle in future Forecast predictions. **Generate predictions** queues the pre-game prediction pipeline for the chosen season and uses the currently selected bundles; it is separate from training and activation. Existing Games and Dashboard views are unchanged.
+
+The normal `start_app.py` launcher owns one local Forecast worker, including when using `--debug`. The app factory does not start a worker. Jobs run serially; closing the app waits for the running job, and queued jobs are kept for the next launch.
+
 The web app shows whatever is in the database. With a fresh starter DB, you'll see the full season up to the date it was exported.
 
 ### 4. Update Data
