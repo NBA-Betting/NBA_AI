@@ -40,9 +40,11 @@ logger = logging.getLogger(__name__)
 class PipelineOrchestrator:
     """Coordinates post-game and pre-game pipeline stages."""
 
-    def __init__(self, season: str = "Current", db_path: str | None = None):
+    def __init__(self, season: str = "Current", db_path: str | None = None, *,
+                 selected_predictors: frozenset[str] = frozenset()):
         self.db_path = db_path or DB_PATH
         self.season = season
+        self._selected_predictors = selected_predictors
         self._resolved_season: str | None = None
 
     @property
@@ -456,23 +458,23 @@ class PipelineOrchestrator:
         # Determine which predictors are available based on model files
         predictors_to_run = ["Baseline"]  # Always available (formula-based)
 
-        # Legacy ML models (need .joblib/.pth files)
-        if (PROJECT_ROOT / "models" / "linear" / "model.joblib").exists():
-            predictors_to_run.append("Linear")
-        if (PROJECT_ROOT / "models" / "tree" / "home_model.json").exists():
-            predictors_to_run.append("Tree")
-        # MLP, Phase5 and Phase3 need PyTorch, which is an optional install
         has_torch = importlib.util.find_spec("torch") is not None
         if not has_torch:
-            logger.info("PyTorch not installed: skipping MLP, Phase5 and Phase3")
-        if has_torch and (PROJECT_ROOT / "models" / "mlp" / "model.pth").exists():
-            predictors_to_run.append("MLP")
-
-        # Deep learning models (need checkpoints)
-        if has_torch and (PROJECT_ROOT / "models" / "phase5" / "l3l4.pt").exists():
-            predictors_to_run.append("Phase5")
-        if has_torch and (PROJECT_ROOT / "models" / "phase3" / "model.pt").exists():
-            predictors_to_run.append("Phase3")
+            logger.info("PyTorch not installed: skipping %sMLP, Phase5 and Phase3",
+                        "unselected " if self._selected_predictors else "")
+        for name, folder, marker, needs_torch in (
+            ("Linear", "linear", "model.joblib", False),
+            ("Tree", "tree", "home_model.json", False),
+            ("MLP", "mlp", "model.pth", True),
+            ("Phase5", "phase5", "l3l4.pt", True),
+            ("Phase3", "phase3", "model.pt", True),
+        ):
+            # A selected predictor must be tried even if the corresponding
+            # default isn't installed. Loader errors surface in the job result.
+            if name in self._selected_predictors or (
+                (has_torch or not needs_torch) and (PROJECT_ROOT / "models" / folder / marker).exists()
+            ):
+                predictors_to_run.append(name)
 
         # Ensemble (needs at least 2 component models to have predictions)
         if len(predictors_to_run) >= 3:  # Baseline + at least 2 others
