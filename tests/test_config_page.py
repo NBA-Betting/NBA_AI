@@ -45,6 +45,8 @@ def test_config_section_navigation(app, url, section, title):
                   ("Prepare data", "Train and validate", "Predict and publish")]
         assert stages == sorted(stages)
         assert 'type="date" value="2026-03-31"' in page
+        assert 'for="config-validation-season">Validation season<' in page
+        assert 'list="config-validation-options"' in page
         for model in ("baseline", "linear", "tree", "mlp"):
             assert f'name="models" value="{model}"' in page
         assert "No training required" in page

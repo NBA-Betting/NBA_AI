@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Any
 
 from src.forecast_jobs.service import JobContext, Operation
@@ -27,6 +29,18 @@ _PHASE3_SCRIPT = 'scripts/train_phase2.py'
 _PHASE3_CONFIG = 'configs/transformer/phase3.yaml'
 _SOURCE_UNSAFE_EXIT = 23
 _SOURCE_UNSAFE = 'Training source is busy or cannot be snapshotted safely.'
+_WAL_BACKUP_SECONDS = 10.0
+_WAL_FORMAT_VERSION = 3007000
+# Shared process contract with the legacy trainer. Never forward child stderr.
+LEGACY_EMPTY_TRAINING_EXIT = 24
+LEGACY_EMPTY_VALIDATION_EXIT = 25
+LEGACY_EMPTY_BOTH_EXIT = 26
+_SPLIT_ADVICE = 'Change the cutoff date or validation season, or add historical games.'
+LEGACY_SPLIT_ERRORS = {
+    LEGACY_EMPTY_TRAINING_EXIT: f'Training partition is empty. {_SPLIT_ADVICE}',
+    LEGACY_EMPTY_VALIDATION_EXIT: f'Validation partition is empty. {_SPLIT_ADVICE}',
+    LEGACY_EMPTY_BOTH_EXIT: f'Training and validation partitions are empty. {_SPLIT_ADVICE}',
+}
 _DATE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 _SEASON = re.compile(r'([0-9]{4})-([0-9]{4})')
 _CLI_BOOTSTRAP = '''
@@ -214,6 +228,118 @@ def _copy_quiescent_database(source: Path, target: Path) -> None:
         raise OSError('source changed during copying')
 
 
+def _regular_identity(info: os.stat_result) -> tuple[int, int]:
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError('source SQLite file is not an identifiable regular file')
+    return info.st_dev, info.st_ino
+
+
+def _read_header(path: Path, identity: tuple[int, int], length: int) -> tuple[bytes, int]:
+    # Buffered reads can cross into SQLite's locked SHM bytes on Windows.
+    with path.open('rb', buffering=0) as stream:
+        info = os.fstat(stream.fileno())
+        if _regular_identity(info) != identity:
+            raise OSError('source SQLite file was replaced')
+        return stream.read(length), info.st_size
+
+
+def _wal_checksum(data: bytes, byte_order: str) -> tuple[int, int]:
+    first = second = 0
+    for left, right in struct.iter_unpack(byte_order + 'II', data):
+        first = (first + left + second) & 0xffffffff
+        second = (second + right + first) & 0xffffffff
+    return first, second
+
+
+def _require_wal_headers(paths: tuple[Path, ...], identities: tuple) -> None:
+    # Do not let SQLite open a malformed pair and attempt WAL-index recovery.
+    # This is a preflight on the file layout; SQLite owns the read transaction
+    # and interprets the committed pages, never this header inspection.
+    db, _ = _read_header(paths[0], identities[0], 20)
+    wal, wal_size = _read_header(paths[1], identities[1], 32)
+    index, index_size = _read_header(paths[2], identities[2], 96)
+    if (not db.startswith(b'SQLite format 3\0') or db[18:20] != b'\x02\x02'
+            or index_size == 0 or index_size % 32768 or len(index) != 96
+            or index[:48] != index[48:] or index[12] != 1
+            or struct.unpack_from('=I', index)[0] != _WAL_FORMAT_VERSION
+            or struct.unpack_from('=II', index, 40) != _wal_checksum(index[:40], '=')):
+        raise OSError('invalid SQLite WAL index')
+    page_size, frames = struct.unpack_from('=HI', index, 14)
+    if page_size == 1:
+        page_size = 65536
+    if not wal_size and not frames:
+        return
+    if len(wal) != 32:
+        raise OSError('incomplete SQLite WAL header')
+    magic, version, wal_page_size = struct.unpack_from('>III', wal)
+    if (magic not in (0x377f0682, 0x377f0683) or version != _WAL_FORMAT_VERSION
+            or not 512 <= wal_page_size <= 65536 or wal_page_size & (wal_page_size - 1)
+            or struct.unpack_from('>II', wal, 24) != _wal_checksum(wal[:24], '>' if magic & 1 else '<')
+            or index[32:40] != wal[16:24]
+            or (frames and (page_size != wal_page_size
+                            or wal_size < 32 + frames * (24 + wal_page_size)))):
+        raise OSError('invalid or mismatched SQLite WAL')
+
+
+def _backup_legacy_wal(source: Path, target: Path, wal: Path, index: Path) -> None:
+    """Pin a committed read snapshot using SQLite's WAL locking protocol.
+
+    Only the private destination is writable. SQLite may use the existing SHM
+    for its transient reader locks/marks; this never writes DB or WAL pages.
+    Check that the names still refer to the same files before accepting the
+    snapshot. Writers may append while the read snapshot is pinned.
+    """
+    import sqlite3
+    from contextlib import closing
+
+    paths = (source, wal, index)
+    journal = source.with_name(source.name + '-journal')
+    parent_stamp = _stamp(source.parent.stat())
+    identities = tuple(_regular_identity(path.lstat()) for path in paths)
+
+    def verify_paths() -> None:
+        try:
+            journal.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise OSError('source SQLite rollback journal present')
+        if (parent_stamp != _stamp(source.parent.stat())
+                or identities != tuple(_regular_identity(path.lstat()) for path in paths)):
+            raise OSError('source SQLite files changed')
+
+    _require_wal_headers(paths, identities)
+    verify_paths()
+    deadline = monotonic() + _WAL_BACKUP_SECONDS
+
+    def check_deadline(status: int, remaining: int, total: int) -> None:
+        if monotonic() >= deadline:
+            raise OSError('SQLite backup deadline exceeded')
+
+    uri = source.as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=0)) as reader:
+        reader.execute('PRAGMA query_only=ON')
+        reader.execute('BEGIN')
+        if reader.execute('PRAGMA journal_mode').fetchone() != ('wal',):
+            raise OSError('source no longer uses WAL')
+        reader.execute('SELECT 1 FROM sqlite_schema LIMIT 1').fetchall()
+        verify_paths()
+        with closing(sqlite3.connect(target, timeout=0)) as destination:
+            reader.backup(destination, pages=128, progress=check_deadline, sleep=0.01)
+        verify_paths()
+
+
+def _snapshot_legacy_database(source: Path, target: Path) -> None:
+    wal = source.with_name(source.name + '-wal')
+    index = source.with_name(source.name + '-shm')
+    # lexists includes broken symlinks; the backup path must reject those too.
+    if os.path.lexists(wal) or os.path.lexists(index):
+        _backup_legacy_wal(source, target, wal, index)
+    else:
+        _copy_quiescent_database(source, target)
+
+
 def _run_cli(script: str, *args: str) -> None:
     """Run the trusted CLI against one private snapshot, never the shared DB."""
     import runpy
@@ -226,15 +352,21 @@ def _run_cli(script: str, *args: str) -> None:
         target = Path(scratch) / 'source.sqlite'
         try:
             configured = Path(database.DB_PATH)
-            if configured.is_symlink():
+            legacy = Path(script) == _PROJECT_ROOT / _LEGACY_SCRIPT
+            if legacy:
+                _regular_identity(configured.lstat())
+            elif configured.is_symlink():
                 raise OSError('source SQLite path is a symlink')
             source = configured.resolve(strict=True)
-            _copy_quiescent_database(source, target)
-        except (OSError, RuntimeError):
+            if legacy:
+                _snapshot_legacy_database(source, target)
+            else:
+                _copy_quiescent_database(source, target)
+        except (OSError, RuntimeError, sqlite3.Error):
             raise SystemExit(_SOURCE_UNSAFE_EXIT) from None
 
-        # Only the completed, private copy is immutable. The shared source is
-        # never opened with SQLite, so it cannot create WAL or SHM sidecars.
+        # Only the completed, private copy is immutable; live WAL visibility
+        # was handled by the read-only source connection during backup.
         uri = target.as_uri() + '?mode=ro&immutable=1'
 
         @contextmanager
@@ -273,6 +405,8 @@ def _run(trainer: _Trainer, context: JobContext, params: dict[str, int | str]) -
         _fail(context, 'Training process could not start.')
     if result.returncode == _SOURCE_UNSAFE_EXIT:
         _fail(context, _SOURCE_UNSAFE)
+    if trainer.script == _LEGACY_SCRIPT and result.returncode in LEGACY_SPLIT_ERRORS:
+        _fail(context, LEGACY_SPLIT_ERRORS[result.returncode])
     if result.returncode != 0:
         _fail(context, f'Training process failed (exit {result.returncode}).')
     if trainer.interrupt_marker and (root / trainer.interrupt_marker).exists():

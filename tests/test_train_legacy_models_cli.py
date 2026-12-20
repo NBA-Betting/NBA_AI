@@ -27,6 +27,7 @@ def sandbox():
         root = Path(directory)
         db = root / "games.sqlite"
         with sqlite3.connect(db) as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript("""
                 CREATE TABLE Games (game_id, date_time_utc, season, status, season_type);
                 CREATE TABLE Features (game_id, feature_set);
@@ -133,6 +134,42 @@ def test_selection_cutoff_and_validation_options(sandbox):
     assert metadata["val_season"] == ["2023-2024"]
     assert metadata["train_seasons"] == ["2024-2025"]
     assert metadata["metrics"]["n_samples"] == 4
+
+
+@pytest.mark.parametrize("cutoff,season,count,exit_code,partition,mode", [
+    ("2024-03-02", "2023-2024", 4, 24, "Training partition is empty.", []),
+    ("2026-03-31", "2026-2027", 100, 25, "Validation partition is empty.", []),
+    ("2024-03-01", "2023-2024", 0, 26, "Training and validation partitions are empty.", ["--dry-run"]),
+])
+def test_empty_split_is_rejected_before_normalization(sandbox, cutoff, season, count, exit_code, partition, mode):
+    root, db = sandbox
+    before = db.read_bytes()
+    result = run_cli(
+        sandbox, "--models", "ridge", "--cutoff-date", cutoff, "--val-season", season,
+        "--output-dir", str(root / "rejected"), *mode,
+    )
+    assert result.returncode == exit_code, result.stderr
+    assert result.stdout == (
+        "\n" + "=" * 60 + "\n  NBA LEGACY MODEL TRAINING (v0.5)\n" + "=" * 60
+        + f"\n  Models:      ['ridge']\n  Cutoff date: {cutoff}\n  Val season:  {season}\n\n"
+    )
+    loading, loaded, error = result.stderr.splitlines()
+    assert loading[8:] == " [INFO] Loading data from database..."
+    assert loaded[8:].startswith(f" [INFO]   Loaded {count} games in ")
+    assert error == f"{partition} Change the cutoff date or validation season, or add historical games."
+    assert sorted(p.name for p in root.iterdir()) == [db.name]
+    assert db.read_bytes() == before
+
+
+def test_valid_dry_run_reports_sizes_without_artifacts(sandbox):
+    root, db = sandbox
+    before = db.read_bytes()
+    result = run_cli(sandbox, "--models", "ridge", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert "[DRY RUN] Data loaded successfully. No training performed." in result.stdout
+    assert "  Training:   68 games\n  Validation: 32 games\n" in result.stdout
+    assert sorted(p.name for p in root.iterdir()) == [db.name]
+    assert db.read_bytes() == before
 
 
 @pytest.mark.parametrize("flag", ["--epochs", "--patience", "--xgb-trials"])

@@ -26,6 +26,7 @@ def config_server(tmp_path, monkeypatch):
     tip = (now + timedelta(days=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
     values = dict.fromkeys(FEATURE_NAMES, 105.0)
     with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
         db.executescript('''
             CREATE TABLE Games (game_id TEXT PRIMARY KEY, date_time_utc TEXT, season TEXT,
                 status INTEGER, season_type TEXT, status_text TEXT, home_team TEXT, away_team TEXT);
@@ -154,6 +155,7 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
         page.get_by_role('link', name='Forecast', exact=True).click()
         prepare, params = click_action('Prepare data', 'prepare')
         assert params['cutoff_date'] == '2026-03-31'
+        assert params['val_season'] == '2025-2026'
         prepare = prepare['run_id']
         wait_job(prepare)
         assert results(prepare)['prepared']['ready'] is True
@@ -173,6 +175,15 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
             tree.uncheck()
             playwright.expect(trials).to_be_disabled()
         linear_checkbox.check()
+        season_field = page.get_by_label('Validation season', exact=True)
+        playwright.expect(season_field).to_have_value('2025-2026')
+        season_options = page.locator('#config-validation-options option')
+        playwright.expect(season_options).to_have_count(2)
+        assert season_options.evaluate_all('(options) => options.map(option => option.value)') == ['2024-2025', '2025-2026']
+        season_field.fill('2024-2025')
+        playwright.expect(page.get_by_role('button', name='Train selected models')).to_be_disabled()
+        playwright.expect(page.locator('#config-prepare-state')).to_contain_text('changed')
+        season_field.fill('2025-2026')
         training, params = click_action('Train selected models', 'train')
         assert params['prepared_run_id'] == prepare and params['models'] == ['linear']
         model_run = training['jobs'][0]['run_id']

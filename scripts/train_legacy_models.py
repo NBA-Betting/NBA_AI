@@ -24,6 +24,9 @@ subdirectories for the selected models; relative paths are resolved from the
 working directory. This does not activate the artifacts. If omitted, output
 still goes to the project's live models/ directory. MLP epochs (200), MLP
 patience (25), and XGBoost trials (50) default to the original positive budgets.
+Training and dry runs require eligible games in both partitions. An empty
+training, validation, or both partitions exit with code 24, 25, or 26,
+respectively.
 """
 
 import argparse
@@ -46,6 +49,12 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import config
 from src.database import get_db
+from src.forecast_runtime.training import (
+    LEGACY_EMPTY_BOTH_EXIT,
+    LEGACY_EMPTY_TRAINING_EXIT,
+    LEGACY_EMPTY_VALIDATION_EXIT,
+    LEGACY_SPLIT_ERRORS,
+)
 from src.model_training.models import MLPv2
 
 DB_PATH = config["database"]["path"]
@@ -115,6 +124,12 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+class EmptySplitError(ValueError):
+    def __init__(self, exit_code: int):
+        super().__init__(LEGACY_SPLIT_ERRORS[exit_code])
+        self.exit_code = exit_code
+
+
 def load_data(cutoff_date: str, val_season: str = "2025-2026"):
     """
     Load features + final scores from the database.
@@ -148,6 +163,15 @@ def load_data(cutoff_date: str, val_season: str = "2025-2026"):
 
     log.info(f"  Loaded {len(df)} games in {time.time() - t0:.1f}s")
 
+    # Training holds out the validation season; both partitions need games.
+    is_val = df["season"] == val_season
+    if df.empty:
+        raise EmptySplitError(LEGACY_EMPTY_BOTH_EXIT)
+    if is_val.all():
+        raise EmptySplitError(LEGACY_EMPTY_TRAINING_EXIT)
+    if not is_val.any():
+        raise EmptySplitError(LEGACY_EMPTY_VALIDATION_EXIT)
+
     # Parse JSON feature_set into columns
     log.info("  Parsing feature JSON...")
     features_parsed = df["feature_set"].apply(json.loads)
@@ -162,8 +186,7 @@ def load_data(cutoff_date: str, val_season: str = "2025-2026"):
     # Targets
     y = df[["home_score", "away_score"]].values.astype(np.float64)
 
-    # Split: training = all seasons except val_season, validation = val_season
-    is_val = df["season"] == val_season
+    # Apply the split to features and scores.
     X_all = features_df.values.astype(np.float64)
 
     X_train_raw, y_train = X_all[~is_val], y[~is_val]
@@ -673,7 +696,11 @@ def main():
     print()
 
     # Load data
-    X_train, y_train, X_val, y_val, meta = load_data(args.cutoff_date, args.val_season)
+    try:
+        X_train, y_train, X_val, y_val, meta = load_data(args.cutoff_date, args.val_season)
+    except EmptySplitError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(exc.exit_code) from None
 
     if args.dry_run:
         print("\n[DRY RUN] Data loaded successfully. No training performed.")

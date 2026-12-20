@@ -155,6 +155,33 @@ def test_failures_are_public_and_never_report_success(tmp_path, monkeypatch, cap
     assert capsys.readouterr() == ('', '')
 
 
+@pytest.mark.parametrize('model,exit_code,message', [
+    ('ridge', 24, 'Training partition is empty.'),
+    ('xgboost', 25, 'Validation partition is empty.'),
+    ('mlp', 26, 'Training and validation partitions are empty.'),
+    ('ridge', 1, 'Training process failed (exit 1).'),
+    ('phase3', 24, 'Training process failed (exit 24).'),
+])
+def test_legacy_split_failure_uses_only_safe_public_message(tmp_path, monkeypatch, capsys, model, exit_code, message):
+    job, logs, percent = context(tmp_path)
+
+    def run(argv, **kwargs):
+        assert kwargs['stdout'] == kwargs['stderr'] == subprocess.DEVNULL
+        return subprocess.CompletedProcess(argv, exit_code, 'private stdout', 'private path')
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    if model != 'phase3' and exit_code != 1:
+        message += ' Change the cutoff date or validation season, or add historical games.'
+    op = training.training_operations()[f'train_{model}']
+    with pytest.raises(RuntimeError) as error:
+        op.run(job, op.validate({}))
+    assert str(error.value) == message
+    assert logs == ['Running staged training.', message]
+    assert percent == [10]
+    assert list(tmp_path.iterdir()) == []
+    assert capsys.readouterr() == ('', '')
+
+
 @pytest.fixture
 def wal_source(tmp_path):
     source = tmp_path / 'shared'
@@ -233,8 +260,96 @@ def test_child_rejects_pending_wal_without_fallback(tmp_path, monkeypatch, wal_s
         writer.commit()
         assert wal_source.with_name(wal_source.name + '-wal').stat().st_size > 0
         before = {p.name: p.read_bytes() for p in wal_source.parent.iterdir()}
-        assert_source_rejected(tmp_path, monkeypatch, wal_source)
+        assert_source_rejected(tmp_path, monkeypatch, wal_source, model='train_phase3')
         assert {p.name: p.read_bytes() for p in wal_source.parent.iterdir()} == before
+
+
+@pytest.mark.parametrize('active', [False, True], ids=['empty-wal', 'active-wal'])
+def test_legacy_child_backs_up_committed_wal_only(tmp_path, monkeypatch, wal_source, active):
+    uri = wal_source.as_uri() + '?mode=ro'
+    wal = wal_source.with_name(wal_source.name + '-wal')
+    shm = wal_source.with_name(wal_source.name + '-shm')
+    with closing(sqlite3.connect(uri, uri=True)) as reader:
+        assert reader.execute('SELECT id FROM games').fetchall() == [(1,)]
+        if not active:
+            reader.close()  # Reproduce the sidecars left behind by readiness.
+        assert wal.stat().st_size == 0 and shm.stat().st_size == 32768
+        with closing(sqlite3.connect(wal_source)) as writer:
+            expected = [(1,)]
+            if active:
+                writer.execute('INSERT INTO games VALUES (2)')
+                writer.commit()
+                writer.execute('INSERT INTO games VALUES (3)')
+                assert writer.execute('SELECT id FROM games ORDER BY id').fetchall() == [(1,), (2,), (3,)]
+                assert wal.stat().st_size > 0
+                expected.append((2,))
+            before = {p: p.read_bytes() for p in (wal_source, wal)}
+            names = set(wal_source.parent.iterdir())
+            private_paths = []
+
+            def script(database, path, *, run_name):
+                assert path.endswith('train_legacy_models.py') and run_name == '__main__'
+                with database.get_db(str(wal_source)) as connection:
+                    assert connection.execute('SELECT id FROM games ORDER BY id').fetchall() == expected
+                    private_paths.append(Path(connection.execute('PRAGMA database_list').fetchone()[2]))
+                    assert private_paths[0] != wal_source
+                    with pytest.raises(sqlite3.OperationalError, match='readonly'):
+                        connection.execute('DELETE FROM games')
+                for name in LAYOUT['train_ridge']:
+                    artifact = tmp_path / name
+                    artifact.parent.mkdir(parents=True, exist_ok=True)
+                    artifact.write_bytes(b'staged')
+
+            fake_child(monkeypatch, wal_source, script)
+            job, logs, percent = context(tmp_path)
+            op = training.training_operations()['train_ridge']
+            op.run(job, op.validate({}))
+            assert logs == ['Running staged training.', 'Training artifacts staged for manual activation.']
+            assert percent == [10, 95]
+            assert set(wal_source.parent.iterdir()) == names
+            assert {p: p.read_bytes() for p in before} == before
+            assert len(private_paths) == 1 and not private_paths[0].parent.exists()
+
+
+@pytest.mark.parametrize('sidecars', [('-wal',), ('-shm',), ('-journal',), ('-wal', '-shm')])
+def test_legacy_child_rejects_unexpected_sidecars(tmp_path, monkeypatch, wal_source, sidecars):
+    for suffix in sidecars:
+        wal_source.with_name(wal_source.name + suffix).write_bytes(b'invalid sidecar')
+    before = {p.name: p.read_bytes() for p in wal_source.parent.iterdir()}
+    assert_source_rejected(tmp_path, monkeypatch, wal_source)
+    assert {p.name: p.read_bytes() for p in wal_source.parent.iterdir()} == before
+
+
+@pytest.mark.parametrize('suffix', ['-wal', '-shm'])
+def test_legacy_child_rejects_linked_sidecar(tmp_path, monkeypatch, wal_source, suffix):
+    uri = wal_source.as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as reader:
+        reader.execute('SELECT id FROM games').fetchall()
+        path = wal_source.with_name(wal_source.name + suffix)
+        link = tmp_path / 'alias'
+        link.hardlink_to(path)
+        db_before = wal_source.read_bytes()
+        assert_source_rejected(tmp_path, monkeypatch, wal_source)
+        assert wal_source.read_bytes() == db_before
+        assert link.stat().st_ino == path.stat().st_ino
+
+
+def test_legacy_child_rejects_backup_past_deadline(tmp_path, monkeypatch, wal_source):
+    uri = wal_source.as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as reader:
+        reader.execute('SELECT id FROM games').fetchall()
+        before = {p.name: p.read_bytes() for p in wal_source.parent.iterdir() if not p.name.endswith('-shm')}
+        elapsed = iter([0.0, training._WAL_BACKUP_SECONDS + 0.1])
+        calls = []
+
+        def clock():
+            calls.append(next(elapsed))
+            return calls[-1]
+
+        monkeypatch.setattr(training, 'monotonic', clock)
+        assert_source_rejected(tmp_path, monkeypatch, wal_source)
+        assert len(calls) == 2
+        assert {name: (wal_source.parent / name).read_bytes() for name in before} == before
 
 
 def test_child_rejects_source_changed_during_copy(tmp_path, monkeypatch, wal_source):
@@ -253,13 +368,13 @@ def test_child_rejects_source_changed_during_copy(tmp_path, monkeypatch, wal_sou
     assert list(wal_source.parent.iterdir()) == [wal_source]
 
 
-def assert_source_rejected(tmp_path, monkeypatch, source):
+def assert_source_rejected(tmp_path, monkeypatch, source, *, model='train_ridge'):
     def unexpected(*args, **kwargs):
         pytest.fail('unsafe source must be rejected before invoking the trainer')
 
     fake_child(monkeypatch, source, unexpected)
     job, logs, percent = context(tmp_path)
-    op = training.training_operations()['train_ridge']
+    op = training.training_operations()[model]
     message = 'Training source is busy or cannot be snapshotted safely.'
     with pytest.raises(RuntimeError) as error:
         op.run(job, op.validate({}))

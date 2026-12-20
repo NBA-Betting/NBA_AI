@@ -27,6 +27,7 @@
     let publishedRun;
     let trainNotice = '';
     let cutoffChosen = false;
+    let validationChosen = false;
 
     const active = job => job?.state === 'queued' || job?.state === 'running';
     const jobs = () => {
@@ -208,7 +209,9 @@
     const metricLabels = {home_mae: 'Home score MAE', away_mae: 'Away score MAE', avg_score_mae: 'Average score MAE',
         spread_mae: 'Spread MAE', win_accuracy: 'Win accuracy', n_samples: 'Validation samples'};
     const modelInputs = () => [...el('models').querySelectorAll('input[name="models"]')];
-    const split = () => ({cutoff_date: el('cutoff').value});
+    const split = () => ({cutoff_date: el('cutoff').value, val_season: el('validation-season').value});
+    const matchesSplit = readiness => readiness?.cutoff_date === split().cutoff_date &&
+        readiness?.val_season === split().val_season;
 
     function trainingDetails(training) {
         return list([
@@ -226,7 +229,7 @@
         const preparation = preparations[0];
         const readiness = result(preparation, 'prepared');
         const ready = readiness?.ready === true && readiness.run_id === preparation?.run_id &&
-            readiness.cutoff_date === split().cutoff_date;
+            matchesSplit(readiness);
         const trainingJobs = jobs().filter(job => models.some(model => model.operation === job.operation));
         const version = el('predictor').value;
         const choices = trainingJobs.flatMap(job => {
@@ -295,15 +298,25 @@
         const {models, preparation, readiness, ready, trainingJobs, choices, predictionJobs, draftJob, draft,
             publication, canPublish} = forecastContext();
         indicator('prepare', preparation, active(preparation) ? `${name(preparation)}: readiness check` : ready ?
-            'Data ready for this cutoff.' : readiness ? (readiness.cutoff_date === split().cutoff_date ?
-                'Data is not ready for training. Review the findings below.' : 'Cutoff changed. Prepare data again.') :
+            'Data ready for this training and validation split.' : readiness ? (matchesSplit(readiness) ?
+                'Data is not ready for training. Review the findings below.' : 'Cutoff or validation season changed. Prepare data again.') :
                 (preparation ? `${name(preparation)}: no readiness result available.` : 'Waiting for readiness check.'));
-        el('prepare').disabled = !enabled() || Boolean(active(preparation)) || !el('cutoff').validity.valid;
+        el('prepare').disabled = !enabled() || Boolean(active(preparation)) || !el('cutoff').validity.valid ||
+            !el('validation-season').validity.valid;
+        const seasons = readiness?.candidate_seasons ?? [];
+        replace('validation-options', seasons, () => seasons.map(season => {
+            const option = node('option');
+            option.value = season;
+            return option;
+        }));
         replace('readiness', [readiness, preparation], () => [
             ...(readiness ? [list([
                 `Cutoff: ${readiness.cutoff_date} · Validation season: ${readiness.val_season}`,
                 `Historical rows: ${readiness.historical_rows} · Incomplete games: ${readiness.incomplete_games} · Duplicate games: ${readiness.duplicate_games}`,
-                `Invalid candidate rows: ${readiness.invalid_candidate_rows} · Training rows: ${readiness.n_train} · Validation rows: ${readiness.n_val}`
+                `Invalid candidate rows: ${readiness.invalid_candidate_rows} · Training rows: ${readiness.n_train} · Validation rows: ${readiness.n_val}`,
+                ...(!readiness.n_train ? ['No training games remain. Choose a later cutoff with games from another season, or add earlier history.'] : []),
+                ...(!readiness.n_val ? ['No validation games match this season before the cutoff. Choose a season with completed games.'] : []),
+                ...(seasons.length ? [`Seasons with usable games: ${seasons.join(', ')}.`] : [])
             ], '')] : []),
             ...(preparation ? [activity(preparation, 'Readiness check')] : [])
         ]);
@@ -451,10 +464,14 @@
                     if (published) upcomingRefresh = true;
                     await loadResults();
                     const preparation = forOperation(operations.prepare)[0];
-                    const savedCutoff = result(preparation, 'prepared')?.cutoff_date;
-                    if (!cutoffChosen && savedCutoff) {
-                        el('cutoff').value = savedCutoff;
+                    const saved = result(preparation, 'prepared');
+                    if (!cutoffChosen && saved?.cutoff_date) {
+                        el('cutoff').value = saved.cutoff_date;
                         cutoffChosen = true;
+                    }
+                    if (!validationChosen && saved?.val_season) {
+                        el('validation-season').value = saved.val_season;
+                        validationChosen = true;
                     }
                     if (published) publishedRun = publication.run_id;
                     if (upcomingRefresh) await loadUpcoming();
@@ -515,6 +532,10 @@
             cutoffChosen = true;
             renderForecast();
         });
+        el('validation-season').addEventListener('input', () => {
+            validationChosen = true;
+            renderForecast();
+        });
         el('models').addEventListener('change', event => {
             if (event.target === el('select-all')) modelInputs().filter(input => !input.disabled)
                 .forEach(input => { input.checked = event.target.checked; });
@@ -523,12 +544,12 @@
         el('predictor').addEventListener('change', renderForecast);
         el('prepare').addEventListener('click', () => submit('prepare', split()));
         el('train').addEventListener('click', () => {
-            const {ready, preparation, readiness} = forecastContext();
+            const {ready, preparation} = forecastContext();
             if (!ready) return;
             const selected = modelInputs().filter(input => input.checked && !input.disabled);
             const settings = selectedTrainingSettings(selected);
             if (settings === null) return;
-            submit('train', {...split(), val_season: readiness.val_season, prepared_run_id: preparation.run_id,
+            submit('train', {...split(), prepared_run_id: preparation.run_id,
                 models: selected.map(input => input.value), ...(Object.keys(settings).length ? {settings} : {})});
         });
         el('generate').addEventListener('click', () => {
