@@ -249,6 +249,48 @@
             publication, canPublish};
     }
 
+    const settingLabels = {xgb_trials: 'Tree tuning trials', epochs: 'MLP training rounds',
+        patience: 'MLP early-stop patience'};
+
+    function renderModelSettings(input, model) {
+        const key = `settings-${input.value}`;
+        const fields = (model?.settings ?? []).filter(field => Object.hasOwn(settingLabels, field.name));
+        replace(key, fields, () => fields.map(field => {
+            const label = node('label', settingLabels[field.name], 'd-block small mt-2');
+            const control = node('input', undefined, 'form-control');
+            control.type = 'number';
+            control.name = field.name;
+            control.min = field.min;
+            control.max = field.max;
+            control.step = 1;
+            control.value = field.default;
+            control.required = true;
+            label.append(control);
+            return label;
+        }));
+        for (const control of el(key).querySelectorAll('input')) {
+            control.disabled = !input.checked || input.disabled;
+        }
+    }
+
+    function selectedTrainingSettings(selected) {
+        const settings = {};
+        for (const input of selected) {
+            const values = {};
+            for (const control of el(`settings-${input.value}`).querySelectorAll('input')) {
+                if (control.disabled) continue;
+                if (!control.validity.valid) {
+                    control.closest('details').open = true;
+                    control.reportValidity();
+                    return null;
+                }
+                values[control.name] = control.valueAsNumber;
+            }
+            if (Object.keys(values).length) settings[input.value] = values;
+        }
+        return settings;
+    }
+
     function renderForecast() {
         const {models, preparation, readiness, ready, trainingJobs, choices, predictionJobs, draftJob, draft,
             publication, canPublish} = forecastContext();
@@ -273,6 +315,7 @@
             input.disabled = !model?.available;
             if (input.disabled) input.checked = false;
             setText(`model-${input.value}`, model ? `${model.details}${model.available ? '' : ` · Unavailable${model.unavailable_reason ? `: ${model.unavailable_reason}` : ''}`}` : 'Model information unavailable.');
+            renderModelSettings(input, model);
         }
         const available = inputs.filter(input => !input.disabled);
         const selected = available.filter(input => input.checked);
@@ -284,6 +327,14 @@
             !ready ? 'Waiting for data readiness.' : trainNotice || (trainingJobs.length ?
                 `${name(trainingJobs[0])}: see results and activity.` : 'Choose models to train.'));
         el('train').disabled = !enabled() || !ready || !selected.length || Boolean(ongoingTraining);
+        const recent = ongoingTraining ?? trainingJobs[0];
+        const logs = (recent?.logs ?? []).slice(-5);
+        const modelLabel = models.find(model => model.operation === recent?.operation)?.label;
+        replace('training-log', [modelLabel, recent?.state, recent?.error, logs], () => recent ? [
+            node('p', `${modelLabel} · ${name(recent)}`, 'mb-1 fw-semibold'),
+            ...(recent.error ? [node('p', recent.error, 'text-danger mb-1')] : []),
+            list(logs, 'No activity messages reported yet.')
+        ] : [node('p', 'No training activity yet.', 'mb-0')]);
         replace('training-history', trainingJobs.map(job => [job, result(job, 'training')]), () => trainingJobs.length ?
             trainingJobs.map(job => {
                 const training = result(job, 'training');
@@ -316,11 +367,20 @@
                 const receipt = result(job, 'publication');
                 const details = activity(job, saved ? `${saved.model} draft · ${stamp(saved.generated_at)}` :
                     `${job.operation === operations.publish ? 'Publication' : 'Draft'} · ${shortId(job.run_id)}`);
-                if (saved) details.append(list([
-                    `Model version: ${saved.model_version} · Season: ${saved.season}`,
-                    receipt ? `Published ${receipt.published_count} · ${stamp(receipt.published_at)}` : 'Not published',
-                    ...saved.predictions.map(game => `${game.away_team} at ${game.home_team} · ${stamp(game.tipoff_utc)}`)
-                ], 'No draft games.'));
+                if (saved) {
+                    details.open = job === draftJob;
+                    details.append(list([
+                        `Model version: ${saved.model_version} · Season: ${saved.season}`,
+                        receipt ? `Published ${receipt.published_count} · ${stamp(receipt.published_at)}` : 'Not published',
+                        ...saved.predictions.map(game => {
+                            const matchup = `${game.away_team} at ${game.home_team} · ${stamp(game.tipoff_utc)}`;
+                            const probability = game.prediction?.pred_home_win_pct;
+                            return Number.isFinite(probability) && probability >= 0 && probability <= 1
+                                ? `${matchup} · ${game.away_team} win chance: ${percent.format(1 - probability)} · ${game.home_team} win chance: ${percent.format(probability)}`
+                                : `${matchup} · Win chances unavailable`;
+                        })
+                    ], 'No draft games.'));
+                }
                 return details;
             }) : [node('p', 'No predictions generated in Config.')]);
     }
@@ -465,8 +525,11 @@
         el('train').addEventListener('click', () => {
             const {ready, preparation, readiness} = forecastContext();
             if (!ready) return;
+            const selected = modelInputs().filter(input => input.checked && !input.disabled);
+            const settings = selectedTrainingSettings(selected);
+            if (settings === null) return;
             submit('train', {...split(), val_season: readiness.val_season, prepared_run_id: preparation.run_id,
-                models: modelInputs().filter(input => input.checked && !input.disabled).map(input => input.value)});
+                models: selected.map(input => input.value), ...(Object.keys(settings).length ? {settings} : {})});
         });
         el('generate').addEventListener('click', () => {
             const {preview} = forecastContext();

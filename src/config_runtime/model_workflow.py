@@ -27,6 +27,7 @@ _MODELS = {
     'tree': ('Tree', 'train_xgboost', 'XGBoost with Optuna tuning on the same historical features'),
     'mlp': ('MLP', 'train_mlp', '256–128–64 neural network with Huber loss'),
 }
+_SETTING_FIELDS = {'tree': frozenset({'xgb_trials'}), 'mlp': frozenset({'epochs', 'patience'})}
 _TRAINABLE = tuple(model for model, (_, operation, _) in _MODELS.items() if operation)
 _BY_OPERATION = {_MODELS[model][1]: model for model in _TRAINABLE}
 _MAE_KEYS = ('home_mae', 'away_mae', 'avg_score_mae', 'spread_mae')
@@ -44,7 +45,9 @@ def model_catalog() -> list[dict]:
     return [
         dict(model=model, label=label, operation=operation, trainable=operation is not None,
              details=details, available=advanced[operation]['enabled'] if operation else True,
-             unavailable_reason=advanced[operation]['unavailable_reason'] if operation else None)
+             unavailable_reason=advanced[operation]['unavailable_reason'] if operation else None,
+             settings=[field for field in advanced[operation]['fields']
+                       if field['name'] in _SETTING_FIELDS.get(model, ())] if operation else [])
         for model, (label, operation, details) in _MODELS.items()
     ]
 
@@ -55,7 +58,7 @@ def _split_params(cutoff_date: str, val_season: str) -> dict:
 
 
 def training_requests(models: list[str] | str, *, cutoff_date: str = '2026-03-31',
-                      val_season: str = '2025-2026') -> dict:
+                      val_season: str = '2025-2026', settings: dict | None = None) -> dict:
     """Validate the whole selection and return fixed operation/params requests.
 
     Pass a list of Config model keys, or the literal 'all' for the trainable
@@ -70,26 +73,35 @@ def training_requests(models: list[str] | str, *, cutoff_date: str = '2026-03-31
     if len(models) != len(set(models)):
         raise ValueError('Select each Config model only once.')
 
+    settings = {} if settings is None else settings
+    if not isinstance(settings, dict) or any(
+        model not in models or model not in _SETTING_FIELDS or not isinstance(values, dict)
+        or values.keys() - _SETTING_FIELDS[model] for model, values in settings.items()
+    ):
+        raise ValueError('Unsupported training settings for the selected models.')
+
     operations = training.training_operations()
     params = _split_params(cutoff_date, val_season)
     requests = []
     for model in models:
         operation = _MODELS[model][1]
         if operation is not None:
-            operations[operation].validate(params)
-            requests.append(dict(model=model, operation=operation, params=dict(params)))
+            model_params = params | settings.get(model, {})
+            operations[operation].validate(model_params)
+            requests.append(dict(model=model, operation=operation, params=model_params))
     return dict(requests=requests, skipped_formula_models=[model for model in models if model == 'baseline'])
 
 
 def enqueue_training(submit: Callable[[str, dict], str], models: list[str] | str, *,
-                     cutoff_date: str = '2026-03-31', val_season: str = '2025-2026') -> dict:
+                     cutoff_date: str = '2026-03-31', val_season: str = '2025-2026',
+                     settings: dict | None = None) -> dict:
     """Enqueue validated requests via ForecastJobService.submit, in selection order.
 
     Invalid input never enqueues anything. Separate submissions are not atomic
     against storage failure; callers with a batch enqueue API can instead use
     training_requests() and hand its requests to that owner.
     """
-    plan = training_requests(models, cutoff_date=cutoff_date, val_season=val_season)
+    plan = training_requests(models, cutoff_date=cutoff_date, val_season=val_season, settings=settings)
     jobs = [dict(model=item['model'], operation=item['operation'],
                  run_id=submit(item['operation'], item['params'])) for item in plan['requests']]
     return dict(jobs=jobs, skipped_formula_models=plan['skipped_formula_models'])

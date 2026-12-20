@@ -158,12 +158,28 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
         wait_job(prepare)
         assert results(prepare)['prepared']['ready'] is True
         page.reload(wait_until='domcontentloaded')
-        page.get_by_role('checkbox', name='Linear', exact=False).check(timeout=12_000)
+        linear_checkbox = page.get_by_role('checkbox', name='Linear', exact=False)
+        playwright.expect(linear_checkbox).to_be_enabled(timeout=12_000)
+        tree = page.get_by_role('checkbox', name='Tree', exact=True)
+        playwright.expect(tree).to_have_count(1)
+        # Runtime availability varies; when installed, inspect and edit the
+        # real catalog-backed control without launching another trainer.
+        if tree.is_enabled():
+            tree.check()
+            page.locator('#config-settings-tree').locator('..').get_by_text('Technical details').click()
+            trials = page.get_by_label('Tree tuning trials')
+            playwright.expect(trials).to_have_value('50')
+            trials.fill('4')
+            tree.uncheck()
+            playwright.expect(trials).to_be_disabled()
+        linear_checkbox.check()
         training, params = click_action('Train selected models', 'train')
         assert params['prepared_run_id'] == prepare and params['models'] == ['linear']
         model_run = training['jobs'][0]['run_id']
         wait_job(model_run)
         assert results(model_run)['training']['metrics']['n_samples'] == 36
+        playwright.expect(page.locator('#config-training-log')).to_contain_text('Linear', timeout=12_000)
+        playwright.expect(page.locator('#config-training-log li').first).to_be_visible()
 
         predictor = page.locator('#config-predictor')
         linear = predictor.locator('option').filter(has_text='Linear').first
@@ -180,6 +196,9 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
         with closing(sqlite3.connect(path)) as db:
             assert db.execute('SELECT COUNT(*) FROM Predictions').fetchone() == (0,)
 
+        preview = page.locator('#config-prediction-history')
+        playwright.expect(preview.get_by_text('BOS win chance')).to_be_visible(timeout=5_000)
+        playwright.expect(preview.get_by_text('NYK win chance')).to_be_visible(timeout=5_000)
         publication, params = click_action('Publish predictions', 'publish')
         assert params['draft_id'] == draft
         wait_job(publication['run_id'])

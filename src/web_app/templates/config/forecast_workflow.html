@@ -25,17 +25,25 @@
                         ('linear', 'Linear', 'Ridge regression using historical features.'),
                         ('tree', 'Tree', 'Boosted decision trees.'),
                         ('mlp', 'MLP', 'Multilayer neural network.')] %}
-                    <div class="border rounded p-2">
+                    <div class="config-model-card border rounded p-2">
                         <label><input class="form-check-input" type="checkbox" name="models" value="{{ key }}"> <strong>{{ label }}</strong></label>
                         <p class="small mb-1">{{ description }}</p>
-                        <details><summary>Technical details</summary><p id="config-model-{{ key }}" class="small mb-0">Loading model information…</p></details>
+                        <details>
+                            <summary>Technical details</summary>
+                            <p id="config-model-{{ key }}" class="small mb-0">Loading model information…</p>
+                            <div id="config-settings-{{ key }}"></div>
+                        </details>
                     </div>
                     {% endfor %}
                 </div>
             </fieldset>
             {{ status('train', 'Waiting for data readiness.') }}
             <button id="config-train" type="button" disabled class="btn btn-primary">Train selected models</button>
-            <details open class="mt-3"><summary>Training results and activity</summary><div id="config-training-history"></div></details>
+            <section class="mt-3 p-3 border rounded bg-light" aria-labelledby="config-training-log-title">
+                <h4 id="config-training-log-title" class="h6">Training activity</h4>
+                <div id="config-training-log" role="status">No training activity yet.</div>
+            </section>
+            <details class="mt-3"><summary>Validation results and past runs</summary><div id="config-training-history"></div></details>
         </div></li>
         <li class="config-stage card"><div class="card-body">
             <h3 class="h5">Predict and publish</h3>

@@ -101,7 +101,8 @@ class ConfigRuntime:
         result = models.prepared_data_result(self.root, self.service.get_job, prepared_id)
         if not result or not result['ready'] or (result['cutoff_date'], result['val_season']) != (cutoff, validation):
             raise ValueError('A matching ready data check is required')
-        return models.enqueue_training(self.service.submit, selections, cutoff_date=cutoff, val_season=validation)
+        return models.enqueue_training(self.service.submit, selections, cutoff_date=cutoff,
+                                       val_season=validation, settings=params.get('settings'))
 
     @staticmethod
     def _schedule_view(record, schedules):

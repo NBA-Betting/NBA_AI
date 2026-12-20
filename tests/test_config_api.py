@@ -124,3 +124,24 @@ def test_update_is_queued_and_deduplicated(app, monkeypatch):
     finally:
         release.set()
         runtime.close()
+
+
+def test_selected_model_settings_are_validated_before_enqueue(app, monkeypatch):
+    client, runtime, _ = app
+    runtime.start()
+    split = dict(cutoff_date="2026-03-31", val_season="2025-2026")
+    monkeypatch.setattr(model_workflow, "prepared_data_result", lambda *_: dict(ready=True, **split))
+    submitted = []
+    monkeypatch.setattr(runtime.service, "submit",
+                        lambda operation, params: (submitted.append((operation, params)) or "a" * 32))
+    base = dict(prepared_run_id="a" * 32, models=["tree", "mlp"], **split)
+    for settings in ({"tree": {"xgb_trials": 0}}, {"mlp": {"epochs": True}},
+                     {"tree": {"epochs": 5}}, {"linear": {"epochs": 3}},
+                     {"mlp": {"output_dir": "somewhere"}}, {"mlp": []}):
+        rejected = action(client, "train", **base, settings=settings)
+        assert (rejected.status_code, rejected.json, submitted) == (400, {"error": "invalid_action"}, [])
+    trained = action(client, "train", **base, settings={"tree": {"xgb_trials": 4}, "mlp": {"epochs": 5, "patience": 2}})
+    assert trained.status_code == 202
+    assert [job["model"] for job in trained.json["jobs"]] == ["tree", "mlp"]
+    assert submitted == [("train_xgboost", dict(**split, xgb_trials=4)),
+                         ("train_mlp", dict(**split, epochs=5, patience=2))]

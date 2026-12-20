@@ -1,1 +1,165 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Settings rail · NBA AI Config</title><style>*{box-sizing:border-box}body{margin:0;color:#212529;background:white;font:1rem/1.5 system-ui,sans-serif}header{background:#f8f9fa}.wrap,main{max-width:70rem;margin:auto;padding:1rem}.bar{display:flex;justify-content:space-between;gap:.5rem;align-items:center;flex-wrap:wrap}.bar span{color:#495057}h1{font-weight:500;font-size:2rem;margin:.4rem 0}h2{font-weight:500;margin:.2rem 0}p{margin:.35rem 0 1rem}.muted{color:#495057}nav{margin-block:1rem;display:flex;flex-wrap:wrap;gap:.25rem;border-bottom:1px solid #dee2e6}a{color:#084298;padding:.6rem .8rem}a:focus-visible,summary:focus-visible{outline:3px solid #212529;outline-offset:2px}.card{border:1px solid #dee2e6;border-radius:.35rem;padding:1rem;margin-block:1rem;background:white}.cta{display:inline-block;background:#0b5ed7;color:white;border-radius:.3rem;text-decoration:none}.steps{padding-left:1.5rem}.steps li{margin-block:.75rem}.rail{display:grid;grid-template-columns:minmax(11rem,1fr) 3fr;gap:1rem}.rail nav{align-content:start;flex-direction:column}.overview nav a{border:1px solid #dee2e6;border-radius:.35rem;flex:1 1 10rem}@media(max-width:42rem){.rail{display:block}.rail nav{flex-direction:row}}</style><header><div class="wrap bar"><strong>NBA AI</strong><span>Games &nbsp; Dashboard &nbsp; <strong>Config</strong></span></div></header><main><small class="muted">Design preview · Example data</small><h1>Config</h1><p class="muted">Update data, schedule refreshes, and prepare predictions.</p><div class="rail"><nav aria-label="Config sections"><a href="#update">Update Data</a><a href="#scheduled">Scheduled</a><a href="#forecast">Forecast</a></nav><div><section class="card" id="scheduled"><h2>Scheduled updates</h2><p>Run automatic updates while NBA AI is running, even when your browser is closed.</p><p><strong>Active</strong> · Next update: Dec 21, 9:00 AM ET · Daily</p><details><summary>Edit schedule</summary><p>Choose a date, time in Eastern Time, and frequency.</p></details></section><section class="card" id="update"><h2>Update data</h2><p>Refresh the data used to make predictions.</p><p><strong>Ready</strong> · Last successful update: Dec 19, 9:00 AM ET</p><a class="cta" href="#update-details">Update now</a><details id="update-details"><summary>Update history</summary><p>Dec 19, 9:00 AM ET · Completed</p></details></section><section class="card" id="forecast"><h2>Forecast</h2><ol class="steps"><li><strong>Prepare data</strong> · Ready</li><li><strong>Train and validate</strong> · Linear validated<details><summary>Technical details</summary><p>Ridge regression · Example validation score error: 8.4 points.</p></details></li><li><strong>Predict and publish</strong> · Draft ready — not published</li></ol><a class="cta" href="#forecast-result">Review draft</a><p id="forecast-result">Linear · 12 games ready for review. Nothing is published automatically.</p></section></div></div></main></html>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Settings rail · NBA AI Config</title><style>*{box-sizing:border-box}body{margin:0;color:#212529;background:white;font:1rem/1.5 system-ui,sans-serif}header{background:#f8f9fa}.wrap,main{max-width:70rem;margin:auto;padding:1rem}.bar{display:flex;justify-content:space-between;gap:.5rem;align-items:center;flex-wrap:wrap}.bar span{color:#495057}h1{font-weight:500;font-size:2rem;margin:.4rem 0}h2{font-weight:500;margin:.2rem 0}p{margin:.35rem 0 1rem}.muted{color:#495057}nav{margin-block:1rem;display:flex;flex-wrap:wrap;gap:.25rem;border-bottom:1px solid #dee2e6}a{color:#084298;padding:.6rem .8rem}a:focus-visible,summary:focus-visible{outline:3px solid #212529;outline-offset:2px}.card{border:1px solid #dee2e6;border-radius:.35rem;padding:1rem;margin-block:1rem;background:white}.cta{display:inline-block;background:#0b5ed7;color:white;border-radius:.3rem;text-decoration:none}.steps{padding-left:1.5rem}.steps li{margin-block:.75rem}.rail{display:grid;grid-template-columns:minmax(11rem,1fr) 3fr;gap:1rem}.rail nav{align-content:start;flex-direction:column}.overview nav a{border:1px solid #dee2e6;border-radius:.35rem;flex:1 1 10rem}@media(max-width:42rem){.rail{display:block}.rail nav{flex-direction:row}}
+.rail{grid-template-columns:minmax(15rem,1fr) minmax(0,3fr);gap:1.25rem}
+.rail .section-menu{align-self:start;display:grid;gap:.25rem;padding:.5rem;border:1px solid #dee2e6;border-radius:.35rem;background:#f8f9fa}
+.section-menu-label{margin:.35rem .6rem .25rem;color:#495057;font-size:.8rem;font-weight:600}
+.section-menu a{display:flex;justify-content:space-between;align-items:center;gap:.5rem;min-height:3.25rem;padding:.45rem .6rem;border:1px solid transparent;border-radius:.3rem;text-decoration:none;color:#212529}
+.section-menu a strong,.section-menu a small{display:block}
+.section-menu a strong{font-weight:600}
+.section-menu a small{color:#495057;font-size:.8rem}
+.section-menu a:hover{background:white;border-color:#dee2e6}
+.section-menu a[aria-current="location"]{background:#e7f1ff;border-color:#9ec5fe;color:#084298;box-shadow:inset .2rem 0 #0b5ed7}
+.section-menu a:focus-visible{position:relative;z-index:1}
+.section-arrow{color:#084298;font-weight:700;line-height:1}
+@media (max-width:42rem){.rail .section-menu{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}.section-menu-label{grid-column:1/-1}.section-arrow{display:none}}
+
+.schedule-editor{border-top:1px solid #dee2e6;margin-top:.75rem;padding-top:.75rem}
+.schedule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.75rem}
+.schedule-fields label{display:grid;gap:.25rem;font-weight:600}
+.schedule-fields input,.schedule-fields select{width:100%;min-width:0;min-height:2.75rem;font:inherit;font-weight:400;background:white;color:#212529;border:1px solid #6c757d;border-radius:.35rem;padding:.35rem .5rem}
+.schedule-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;margin-top:1rem}
+.schedule-help{color:#495057;font-size:.9rem}.schedule-actions p,#schedule-feedback{margin:0}
+.schedule-editor button{border:0;min-height:2.75rem;padding:.5rem .85rem;font:inherit;cursor:pointer}
+.schedule-editor :focus-visible{outline:3px solid #212529;outline-offset:2px}
+#schedule-feedback:not(:empty){margin-top:.75rem}
+
+.forecast-steps{display:grid;gap:.55rem;margin:1rem 0;padding-left:1.5rem}
+.forecast-steps li{margin:0;padding:.65rem .75rem;border:1px solid #dee2e6;border-radius:.35rem}
+.forecast-steps li[aria-current="step"]{border-color:#9ec5fe;background:#f4f8ff}
+.forecast-steps li::marker{font-weight:600;color:#495057}
+.forecast-steps p{margin:.1rem 0 .4rem;color:#495057;font-size:.9rem}
+.step-state{display:inline-flex;align-items:center;gap:.4rem;font-weight:600;font-size:.9rem;color:#495057}
+.step-ready{color:#146c43}.step-running{color:#084298}
+.step-icon{display:inline-grid;place-content:center;width:1rem;height:1rem;flex:none}
+.step-running .step-icon{border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:step-spin .8s linear infinite}
+@keyframes step-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.step-running .step-icon{animation:none}}
+.step-preview label{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.5rem}
+.step-preview select{font:inherit;min-height:2.75rem;max-width:100%;border:1px solid #6c757d;background:#fff;border-radius:.35rem;color:#212529}
+.step-preview select:focus-visible{outline:3px solid #212529;outline-offset:2px}
+
+.model-editor{border-top:1px solid #dee2e6;margin-top:.75rem;padding-top:.75rem}
+.model-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));min-width:0;gap:.5rem;margin:0;padding:0;border:0}
+.model-choices legend{font-weight:600;margin-bottom:.4rem}
+.model-choice{display:flex;align-items:start;gap:.5rem;padding:.65rem;border:1px solid #adb5bd;border-radius:.35rem;background:#fff;cursor:pointer}
+.model-choice:has(input:checked){border-color:#0b5ed7;background:#e7f1ff}
+.model-choice input{margin:.22rem 0 0;accent-color:#0b5ed7}.model-choice strong,.model-choice small{display:block}
+.model-baseline{grid-column:1/-1}.model-field{display:grid;gap:.25rem;margin:.65rem 0;font-weight:600;max-width:19rem}
+.model-field :is(input,select){font:inherit;font-weight:400;min-height:2.75rem;border:1px solid #6c757d;border-radius:.35rem;padding:.35rem .5rem;background:white;color:#212529;width:100%}
+.model-editor button{border:0;min-height:2.75rem;padding:.5rem .85rem;font:inherit;cursor:pointer}.model-editor :focus-visible,.model-field :focus-visible{outline:3px solid #212529;outline-offset:2px}
+#advanced-fields{margin:.5rem 0}#advanced-fields [hidden]{display:none}
+.training-activity{margin-top:.75rem;border:1px solid #dee2e6;border-radius:.35rem;padding:.6rem .75rem;background:white}.training-activity small{display:block;color:#495057}
+#training-log{margin:.35rem 0;padding-left:1.3rem}#training-log li{background:none;border:0;padding:0;margin:0;font-size:.9rem}
+</style><header><div class="wrap bar"><strong>NBA AI</strong><span>Games &nbsp; Dashboard &nbsp; <strong>Config</strong></span></div></header><main><small class="muted">Design preview · Example data</small><h1>Config</h1><p class="muted">Update data, schedule refreshes, and prepare predictions.</p><div class="rail"><nav class="section-menu" aria-label="Config sections">
+    <p class="section-menu-label">Config sections</p>
+    <a href="#update"><span><strong>Update Data</strong><small>Refresh data now</small></span><span class="section-arrow" aria-hidden="true">›</span></a>
+    <a href="#scheduled"><span><strong>Scheduled</strong><small>Plan automatic updates</small></span><span class="section-arrow" aria-hidden="true">›</span></a>
+    <a href="#forecast"><span><strong>Forecast</strong><small>Train and publish</small></span><span class="section-arrow" aria-hidden="true">›</span></a>
+</nav><div><section class="card" id="scheduled"><h2>Scheduled updates</h2><p>Run automatic updates while NBA AI is running, even when your browser is closed.</p><p><strong>Active</strong> · Next update: Dec 21, 9:00 AM ET · Daily</p><details open><summary>Edit schedule</summary>
+    <form class="schedule-editor" id="schedule-editor">
+        <p class="schedule-help" id="schedule-timezone">Times are in Eastern Time. The schedule is managed by NBA AI, not your browser.</p>
+        <div class="schedule-fields" aria-describedby="schedule-timezone">
+            <label>Start date <input name="date" type="date" value="2026-12-21" required></label>
+            <label>Time <input name="time" type="time" value="09:00" required></label>
+            <label>Repeat <select name="repeat"><option>Once</option><option selected>Daily</option><option>Weekly</option><option>Monthly</option></select></label>
+        </div>
+        <div class="schedule-actions"><button class="cta" type="submit">Save schedule</button><p class="schedule-help">Design preview only. No updates will run.</p></div>
+        <p id="schedule-feedback" role="status"></p>
+    </form>
+</details></section><section class="card" id="update"><h2>Update data</h2><p>Refresh the data used to make predictions.</p><p><strong>Ready</strong> · Last successful update: Dec 19, 9:00 AM ET</p><a class="cta" href="#update-details">Update now</a><details id="update-details"><summary>Update history</summary><p>Dec 19, 9:00 AM ET · Completed</p></details></section><section class="card" id="forecast"><h2>Forecast</h2><p id="step-announcement" role="status">Step 2 of 3: Training selected models. Waiting for validation results.</p>
+<ol class="steps forecast-steps" aria-label="Forecast workflow">
+    <li data-ready="Data ready" data-working="Checking historical data…" data-waiting="Not started">
+        <div><strong>Prepare data</strong><p>Check that the training history is usable.</p></div>
+        <span class="step-state step-ready"><span class="step-icon" aria-hidden="true">✓</span><span class="step-label">Data ready</span></span>
+    </li>
+    <li data-ready="Models validated" data-working="Training selected models…" data-waiting="Waiting for data" aria-current="step">
+        <div><strong>Train and validate</strong><p>Train the selected models and check their results.</p></div>
+        <span class="step-state step-running"><span class="step-icon" aria-hidden="true"></span><span class="step-label">Training selected models…</span></span>
+        <form class="model-editor" id="model-editor">
+            <fieldset class="model-choices"><legend>Models to train</legend>
+                <label class="model-choice"><input type="checkbox" name="models" value="linear" checked><span><strong>Linear</strong><small>Ridge regression · Learns from historical team stats.</small></span></label>
+                <label class="model-choice"><input type="checkbox" name="models" value="tree"><span><strong>Tree</strong><small>XGBoost · Finds patterns in team performance.</small></span></label>
+                <label class="model-choice"><input type="checkbox" name="models" value="mlp"><span><strong>MLP</strong><small>Neural network · Learns more complex patterns.</small></span></label>
+                <p class="schedule-help model-baseline"><strong>Baseline</strong> uses scoring averages and is ready to select below. It does not need training.</p>
+            </fieldset>
+            <label class="model-field">Train with data through <input name="cutoff" type="date" value="2026-03-31" required></label>
+            <details><summary>Technical details</summary><div id="advanced-fields" class="schedule-fields">
+                <label data-model="tree" hidden>Tree tuning trials <input type="number" name="trials" min="1" value="50" disabled></label>
+                <label data-model="mlp" hidden>MLP training rounds <input type="number" name="epochs" min="1" value="200" disabled></label>
+                <label data-model="mlp" hidden>MLP early-stop patience <input type="number" name="patience" min="1" value="25" disabled></label>
+                <p class="schedule-help" id="default-model-settings">Linear uses its standard Ridge settings.</p>
+            </div></details>
+            <div class="schedule-actions"><button class="cta" type="submit">Preview training</button><p class="schedule-help">Design preview only. No models will run.</p></div>
+            <div class="training-activity"><strong>Training activity</strong><small>Example only</small><ol id="training-log" aria-live="polite"><li>Linear selected.</li><li>Training in progress. Validation results are not available yet.</li></ol></div>
+        </form>
+    </li>
+    <li data-ready="Draft ready — not published" data-working="Generating a prediction draft…" data-waiting="Waiting for a validated model">
+        <div><strong>Predict and publish</strong><p>Generate a draft and publish only after review.</p></div>
+        <span class="step-state step-waiting"><span class="step-icon" aria-hidden="true">○</span><span class="step-label">Waiting for a validated model</span></span>
+        <label class="model-field">Prediction model <select><option>Baseline — no training required</option><option disabled>Linear — training in progress</option><option disabled>Tree — not trained</option><option disabled>MLP — not trained</option></select></label>
+    </li>
+</ol>
+<details class="step-preview"><summary>Preview other workflow states</summary><label>Example stage <select id="step-preview-select"><option value="0">Preparing data</option><option value="1" selected>Training and validating</option><option value="2">Generating predictions</option><option value="3">Draft ready</option></select></label></details></section></div></div></main><script>
+const menu = [...document.querySelectorAll('.section-menu a')];
+function showCurrentSection() {
+    const section = menu.find(link => link.hash === location.hash) || menu.find(link => {
+        const target = location.hash && document.getElementById(location.hash.slice(1));
+        return target && target.closest('section')?.id === link.hash.slice(1);
+    }) || menu[1];
+    for (const link of menu) {
+        if (link === section) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+    }
+}
+window.addEventListener('hashchange', showCurrentSection);
+showCurrentSection();
+
+document.getElementById('schedule-editor').addEventListener('submit', event => {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const date = new Date(`${values.get('date')}T${values.get('time')}:00Z`);
+    const display = new Intl.DateTimeFormat('en-US', {dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC'}).format(date);
+    document.getElementById('schedule-feedback').textContent = `Preview: ${values.get('repeat')} · Starts ${display} ET.`;
+});
+
+const stepSelector = document.getElementById('step-preview-select');
+stepSelector.addEventListener('change', () => {
+    const active = Number(stepSelector.value);
+    const steps = [...document.querySelectorAll('.forecast-steps li')];
+    steps.forEach((step, index) => {
+        const state = index < active ? 'ready' : index === active ? 'running' : 'waiting';
+        const badge = step.querySelector('.step-state');
+        badge.className = `step-state step-${state}`;
+        badge.querySelector('.step-icon').textContent = state === 'ready' ? '✓' : state === 'waiting' ? '○' : '';
+        badge.querySelector('.step-label').textContent = step.dataset[state === 'running' ? 'working' : state];
+        if (state === 'running') step.setAttribute('aria-current', 'step');
+        else step.removeAttribute('aria-current');
+    });
+    document.getElementById('step-announcement').textContent = active < steps.length
+        ? `Step ${active + 1} of ${steps.length}: ${steps[active].dataset.working}`
+        : 'Draft ready for review. No predictions have been published.';
+});
+
+const modelForm = document.getElementById('model-editor');
+const modelNames = {linear: 'Linear', tree: 'Tree', mlp: 'MLP'};
+function selectedModels() { return new FormData(modelForm).getAll('models'); }
+function syncModelSettings() {
+    const models = selectedModels();
+    for (const field of modelForm.querySelectorAll('[data-model]')) {
+        field.hidden = !models.includes(field.dataset.model);
+        field.querySelector('input').disabled = field.hidden;
+    }
+    document.getElementById('default-model-settings').hidden = models.some(model => model !== 'linear');
+    modelForm.querySelector('button').disabled = models.length === 0;
+}
+modelForm.addEventListener('change', syncModelSettings);
+modelForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const entries = [`Selected: ${selectedModels().map(model => modelNames[model]).join(', ')}.`,
+        `Training cutoff: ${new FormData(modelForm).get('cutoff')}.`,
+        'Example next step: training, then validation. No job was started.'];
+    document.getElementById('training-log').replaceChildren(...entries.map(entry => {
+        const item = document.createElement('li'); item.textContent = entry; return item;
+    }));
+});
+syncModelSettings();
+</script></html>

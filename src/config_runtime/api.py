@@ -17,7 +17,7 @@ _RUN_ID = re.compile(r'[0-9a-f]{32}')
 _FIELDS = {
     'update': ((), ()),
     'prepare': ((), ('cutoff_date', 'val_season')),
-    'train': (('prepared_run_id', 'models'), ('cutoff_date', 'val_season')),
+    'train': (('prepared_run_id', 'models'), ('cutoff_date', 'val_season', 'settings')),
     'generate': (('model',), ('run_id', 'season')),
     'publish': (('draft_id',), ()),
     'schedule-create': (('date', 'time', 'frequency'), ()),
@@ -95,7 +95,9 @@ def create_config_api(runtime):
                 raise ValueError('Invalid action fields')
             if any(not _id(value) for key, value in params.items() if key.endswith('_id') or key == 'id'):
                 raise ValueError('Invalid ID')
-            if any(not isinstance(value, str) for key, value in params.items() if key != 'models'):
+            if 'settings' in params and not isinstance(params['settings'], dict):
+                raise ValueError('Invalid model settings')
+            if any(not isinstance(value, str) for key, value in params.items() if key not in {'models', 'settings'}):
                 raise ValueError('Invalid action value')
             if runtime is None or runtime.schedules is None:
                 raise JobServiceUnavailable('Config worker is not running')
