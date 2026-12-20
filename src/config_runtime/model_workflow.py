@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -141,13 +142,15 @@ def _usable_inputs(when, season, home, away, raw_features, feature_names) -> boo
 
 def data_readiness(db_path: Path | str, *, cutoff_date: str = '2026-03-31',
                    val_season: str = '2025-2026') -> dict:
-    """Read historical quality and split evidence from one private SQLite snapshot.
+    """Read historical quality and split evidence from one read-only SQLite snapshot.
 
     historical_rows counts completed regular/postseason Games rows, regardless
     of cutoff. incomplete_games and duplicate_games count affected game IDs;
     duplicates mean repeated Games rows or multiple feature/final-state matches
     for the same ID. n_train/n_val count usable joined rows before the exclusive
-    cutoff, split by whether their season equals val_season. Invalid inputs the
+    cutoff, split by whether their season equals val_season. candidate_seasons
+    lists the distinct seasons of those same rows in ascending order, even for
+    a split that isn't ready. Invalid inputs the
     trainer would load, or repeated eligible game IDs, block readiness. Missing
     inputs that the trainer excludes are reported but don't block a viable split.
     Ready is evidence about the data, not a guarantee a specific model will fit.
@@ -159,46 +162,64 @@ def data_readiness(db_path: Path | str, *, cutoff_date: str = '2026-03-31',
     seen: Counter = Counter()
     candidates: Counter = Counter()
     incomplete = set()
+    candidate_seasons = set()
     invalid = n_train = n_val = 0
+    phase = 'source validation'
     try:
-        source = Path(db_path)
-        if source.is_symlink():
-            raise OSError('source SQLite path is a symlink')
-        with TemporaryDirectory(prefix='config-readiness-') as scratch:
-            snapshot = Path(scratch) / 'source.sqlite'
-            training._copy_quiescent_database(source.resolve(strict=True), snapshot)
-            uri = snapshot.as_uri() + '?mode=ro&immutable=1'
-            with closing(sqlite3.connect(uri, uri=True)) as db:
-                historical, = db.execute(f'SELECT COUNT(*) FROM Games g WHERE {_HISTORY}').fetchone()
-                for game_id, when, season, home, away, features, candidate in db.execute(
-                    _JOINED_HISTORY, (split['cutoff_date'],)
-                ):
-                    seen[game_id] += 1
-                    usable = game_id not in (None, '') and _usable_inputs(when, season, home, away, features, FEATURE_NAMES)
+        configured = Path(db_path)
+        info = _entry(configured, directory=False)
+        if info.st_nlink != 1 or not info.st_ino:
+            raise OSError('source is not an identifiable regular file')
+        source = configured.resolve(strict=True)
+        for suffix in ('-wal', '-shm', '-journal'):
+            try:
+                _entry(source.with_name(source.name + suffix), directory=False)
+            except FileNotFoundError:
+                pass
+        # SQLite coordinates with the live WAL; immutable would ignore changes
+        # to the source. Both queries must see the same committed snapshot.
+        uri = source.as_uri() + '?mode=ro'
+        phase = 'open'
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
+            phase = 'read'
+            db.execute('PRAGMA query_only=ON')
+            db.execute('BEGIN')
+            historical, = db.execute(f'SELECT COUNT(*) FROM Games g WHERE {_HISTORY}').fetchone()
+            for game_id, when, season, home, away, features, candidate in db.execute(
+                _JOINED_HISTORY, (split['cutoff_date'],)
+            ):
+                seen[game_id] += 1
+                usable = game_id not in (None, '') and _usable_inputs(when, season, home, away, features, FEATURE_NAMES)
+                if not usable:
+                    incomplete.add(game_id)
+                if candidate:
+                    candidates[game_id] += 1
                     if not usable:
-                        incomplete.add(game_id)
-                    if candidate:
-                        candidates[game_id] += 1
-                        if not usable:
-                            invalid += 1
-                        elif season == split['val_season']:
-                            n_val += 1
-                        else:
-                            n_train += 1
-    except (OSError, RuntimeError, sqlite3.Error):
+                        invalid += 1
+                        continue
+                    candidate_seasons.add(season)
+                    if season == split['val_season']:
+                        n_val += 1
+                    else:
+                        n_train += 1
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+        # Keep paths and raw SQLite messages out of job logs, but retain the
+        # failing phase and the standard code for a subsequent diagnosis.
+        logging.getLogger(__name__).warning('Readiness failed during %s: %s (%s)', phase,
+                                            type(error).__name__, getattr(error, 'sqlite_errorname', 'no SQLite code'))
         raise RuntimeError('Training data is unavailable or cannot be snapshotted safely.') from None
 
     ready = n_train > 0 and n_val > 0 and not invalid and not any(n > 1 for n in candidates.values())
     return dict(**split, ready=ready, historical_rows=historical, incomplete_games=len(incomplete),
                 duplicate_games=sum(n > 1 for n in seen.values()), invalid_candidate_rows=invalid,
-                n_train=n_train, n_val=n_val)
+                n_train=n_train, n_val=n_val, candidate_seasons=sorted(candidate_seasons))
 
 
 def prepare_data_operation(db_path: Path | str) -> Operation[dict[str, str]]:
     """Register under PREPARE_DATA_OPERATION_ID on the Forecast worker.
 
     A succeeded run means the check completed, not that the data is ready.
-    The UTC timestamp records when the check finished on its private snapshot.
+    The UTC timestamp records when the snapshot check finished.
     """
     source = Path(db_path).absolute()
 
@@ -238,6 +259,7 @@ def prepared_data_result(private_root: Path, get_job: Callable[[str], Mapping[st
     Returns None for unknown runs, other operations, or invalid results. A
     caller gating training must require ready=True and the requested cutoff
     and validation season to match this result. This is point-in-time evidence.
+    Earlier artifacts without candidate_seasons are returned unchanged.
     """
     if not _is_run_id(run_id):
         return None
@@ -253,8 +275,14 @@ def prepared_data_result(private_root: Path, get_job: Callable[[str], Mapping[st
             return None
         result = json.loads(raw)
         expected = {'run_id', 'prepared_at', 'cutoff_date', 'val_season', 'ready', *_READINESS_COUNTS}
-        if not isinstance(result, dict) or set(result) != expected or result['run_id'] != run_id:
+        if (not isinstance(result, dict) or set(result) not in (expected, expected | {'candidate_seasons'})
+                or result['run_id'] != run_id):
             return None
+        if 'candidate_seasons' in result:
+            seasons = result['candidate_seasons']
+            if (not isinstance(seasons, list) or any(not isinstance(season, str) or not season for season in seasons)
+                    or seasons != sorted(set(seasons))):
+                return None
         if type(result['ready']) is not bool or any(
             type(result[key]) is not int or result[key] < 0 for key in _READINESS_COUNTS
         ):

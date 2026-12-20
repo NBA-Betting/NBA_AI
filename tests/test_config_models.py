@@ -29,7 +29,7 @@ def history(tmp_path):
         for game_id, when, season, status, kind, features, final in [
             ('train', '2025-03-30', '2024-2025', 3, 'Regular Season', '{"Home_PPG": 110}', 1),
             ('val', '2026-03-30', '2025-2026', 3, 'Post Season', '{"Home_PPG": null}', 1),
-            ('cutoff', '2026-03-31 01:00', '2025-2026', 3, 'Regular Season', '{"Home_PPG": 100}', 1),
+            ('cutoff', '2026-03-31 01:00', '2023-2024', 3, 'Regular Season', '{"Home_PPG": 100}', 1),
             ('missing', '2026-03-30', '2025-2026', 3, 'Regular Season', None, 1),
             ('empty', '2026-03-30', '2025-2026', 3, 'Regular Season', '{}', 1),
             ('not-final-state', '2026-03-30', '2025-2026', 3, 'Regular Season', '{"Home_PPG": 110}', 0),
@@ -49,13 +49,16 @@ def test_readiness_uses_legacy_joins_season_type_and_strict_cutoff(workflow, his
         'cutoff_date': '2026-03-31', 'val_season': '2025-2026', 'ready': True,
         'historical_rows': 6, 'incomplete_games': 3, 'duplicate_games': 0,
         'invalid_candidate_rows': 0, 'n_train': 1, 'n_val': 1,
+        'candidate_seasons': ['2024-2025', '2025-2026'],
     }
     result = workflow.data_readiness(history, cutoff_date='2026-04-01')
-    assert (result['ready'], result['n_train'], result['n_val']) == (True, 1, 2)
+    assert (result['ready'], result['n_train'], result['n_val']) == (True, 2, 1)
+    assert result['candidate_seasons'] == ['2023-2024', '2024-2025', '2025-2026']
     result = workflow.data_readiness(history, cutoff_date='2026-03-30')
     assert (result['ready'], result['n_train'], result['n_val']) == (False, 1, 0)
     result = workflow.data_readiness(history, cutoff_date='2025-01-01')
     assert (result['ready'], result['n_train'], result['n_val']) == (False, 0, 0)
+    assert result['candidate_seasons'] == []
     assert history.read_bytes() == before
     assert list(history.parent.iterdir()) == [history]
     assert capsys.readouterr() == ('', '')
@@ -65,11 +68,11 @@ def test_readiness_detects_duplicates_and_bad_trainer_inputs(workflow, history):
     with closing(sqlite3.connect(history)) as db, db:
         db.execute("INSERT INTO Features VALUES ('train', '{\"Home_PPG\": 112}')")
         db.execute("UPDATE Features SET feature_set = 'malformed' WHERE game_id = 'val'")
-        db.execute("UPDATE GameStates SET home_score = NULL WHERE game_id = 'train'")
+        db.execute("UPDATE GameStates SET home_score = ? WHERE game_id = 'train'", (float('inf'),))
     assert workflow.data_readiness(history) == {
         'cutoff_date': '2026-03-31', 'val_season': '2025-2026', 'ready': False,
         'historical_rows': 6, 'incomplete_games': 5, 'duplicate_games': 1,
-        'invalid_candidate_rows': 3, 'n_train': 0, 'n_val': 0,
+        'invalid_candidate_rows': 3, 'n_train': 0, 'n_val': 0, 'candidate_seasons': [],
     }
 
 
@@ -80,6 +83,58 @@ def _wait_for_job(service, run_id):
         if job['state'] not in {'queued', 'running'} or time.monotonic() >= deadline:
             return job
         time.sleep(0.01)
+
+
+def test_prepare_job_reads_committed_wal_rows_while_writer_is_active(workflow, history, tmp_path):
+    def insert_game(db, game_id, season):
+        db.execute('INSERT INTO Games VALUES (?, ?, ?, 3, ?)',
+                   (game_id, '2025-03-29', season, 'Regular Season'))
+        db.execute('INSERT INTO Features VALUES (?, ?)', (game_id, '{"Home_PPG": 110}'))
+        db.execute('INSERT INTO GameStates VALUES (?, 113, 98, 1)', (game_id,))
+
+    wal = history.with_name(history.name + '-wal')
+    root = tmp_path / 'jobs'
+    with closing(sqlite3.connect(history)) as writer:
+        assert writer.execute('PRAGMA journal_mode=WAL').fetchone() == ('wal',)
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        before = history.read_bytes()
+        with writer:
+            insert_game(writer, 'committed', '2022-2023')
+            insert_game(writer, 'same-season', '2022-2023')
+        assert history.read_bytes() == before
+        assert wal.stat().st_size > 32
+        writer.execute('BEGIN IMMEDIATE')
+        insert_game(writer, 'uncommitted', '2021-2022')
+        before_wal = wal.read_bytes()
+        service = ForecastJobService(root, {'prepare_data': workflow.prepare_data_operation(history)})
+        service.start()
+        try:
+            run_id = service.submit('prepare_data', {})
+            job = _wait_for_job(service, run_id)
+            assert (job['state'], job['error'], job['logs']) == ('succeeded', None, [])
+        finally:
+            service.close()
+        result = workflow.prepared_data_result(root, service.get_job, run_id)
+        assert (result['ready'], result['historical_rows'], result['n_train'], result['n_val']) == (True, 8, 3, 1)
+        assert result['candidate_seasons'] == ['2022-2023', '2024-2025', '2025-2026']
+        assert history.read_bytes() == before
+        assert wal.read_bytes() == before_wal
+        assert writer.in_transaction
+        assert writer.execute("SELECT season FROM Games WHERE game_id = 'uncommitted'").fetchone() == ('2021-2022',)
+        writer.rollback()
+
+
+def test_readiness_rejects_symlink_source(workflow, history):
+    link = history.with_name('alias.sqlite')
+    try:
+        link.symlink_to(history)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f'symlinks unavailable: {exc}')
+    before = history.read_bytes()
+    with pytest.raises(RuntimeError) as error:
+        workflow.data_readiness(link)
+    assert str(error.value) == 'Training data is unavailable or cannot be snapshotted safely.'
+    assert history.read_bytes() == before
 
 
 def test_prepare_job_persists_readiness_for_its_exact_split(workflow, history, tmp_path, monkeypatch):
@@ -109,6 +164,7 @@ def test_prepare_job_persists_readiness_for_its_exact_split(workflow, history, t
             'run_id': run_id, 'cutoff_date': cutoff, 'val_season': '2025-2026', 'ready': ready,
             'historical_rows': 6, 'incomplete_games': 3, 'duplicate_games': 0,
             'invalid_candidate_rows': 0, 'n_train': 1, 'n_val': n_val,
+            'candidate_seasons': ['2024-2025', '2025-2026'] if n_val else ['2024-2025'],
         }
         assert sorted(p.name for p in (root / 'runs' / run_id).iterdir()) == ['readiness.json']
     assert history.read_bytes() == before
@@ -118,7 +174,15 @@ def test_prepare_job_persists_readiness_for_its_exact_split(workflow, history, t
     for state, operation in [('running', 'prepare_data'), ('failed', 'prepare_data'), ('succeeded', 'train_ridge')]:
         lookup = lambda _: dict(run_id=runs[0], state=state, operation=operation)
         assert workflow.prepared_data_result(root, lookup, runs[0]) is None
-    (root / 'runs' / runs[0] / 'readiness.json').write_text('{"ready":true}', encoding='utf-8')
+    artifact = root / 'runs' / runs[0] / 'readiness.json'
+    legacy = json.loads(artifact.read_text(encoding='utf-8'))
+    legacy.pop('candidate_seasons', None)
+    artifact.write_text(json.dumps(legacy), encoding='utf-8')
+    assert workflow.prepared_data_result(root, service.get_job, runs[0]) == legacy
+    for bad_field in (None, '2025-2026', [1], [''], ['2025-2026', '2024-2025'], ['2025-2026'] * 2):
+        artifact.write_text(json.dumps(legacy | {'candidate_seasons': bad_field}), encoding='utf-8')
+        assert workflow.prepared_data_result(root, service.get_job, runs[0]) is None
+    artifact.write_text('{"ready":true}', encoding='utf-8')
     assert workflow.prepared_data_result(root, service.get_job, runs[0]) is None
 
 
@@ -261,3 +325,13 @@ def test_legacy_result_and_formula_catalog(workflow, tmp_path, monkeypatch):
     assert (result['source'], result['run_id'], result['metrics']) == ('legacy', None, {'win_accuracy': 0.625, 'n_samples': 16})
     metadata.write_text('{"model_type":"Linear","metrics":{"win_accuracy":0.625}}', encoding='utf-8')
     assert workflow.legacy_training_result(tmp_path, 'tree') is None
+
+
+def test_readiness_logs_sanitized_sqlite_cause(workflow, tmp_path, caplog):
+    path = tmp_path / "bad-schema.sqlite"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE Other (value TEXT)")
+    with pytest.raises(RuntimeError, match="cannot be snapshotted safely"):
+        workflow.data_readiness(path)
+    assert "Readiness failed during read: OperationalError (SQLITE_ERROR)" in caplog.text
+    assert str(path) not in caplog.text
