@@ -5,7 +5,10 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 
+from src.forecast_runtime.upcoming import bundle_run_id
 
+
+FORECAST_DAYS = 7
 _MODEL_NAMES = {
     "linear": "Linear", "tree": "Tree", "mlp": "MLP", "phase3": "Phase3", "phase5": "Phase5",
 }
@@ -54,13 +57,17 @@ def _model_paths(model: str, root: Path, scratch: Path):
     return {"bundle_root": str(root), "vectors_dir": str(vectors)}
 
 
-def run_selected_pre_game(season: str, payload: str) -> dict:
+def run_selected_pre_game(season: str, payload: str, *, forecast_days: int = 1) -> dict:
     """Run only in the isolated child; payload comes from the server resolver."""
     from src.pipeline.orchestrator import PipelineOrchestrator
     from src.predictions import prediction_manager
 
     bundles = bundle_arguments({key: Path(value) for key, value in json.loads(payload).items()})
     selected = frozenset(_MODEL_NAMES[key] for key in bundles)
+    run_ids = (
+        {_MODEL_NAMES[key]: bundle_run_id(Path(root)) for key, root in bundles.items()}
+        if forecast_days == FORECAST_DAYS else None
+    )
     original = prediction_manager.PREDICTORS_CONFIG
     with TemporaryDirectory(prefix="forecast-inference-") as scratch:
         overlay = dict(original)
@@ -71,6 +78,9 @@ def run_selected_pre_game(season: str, payload: str) -> dict:
         # original config, individual predictor entries, or the environment.
         prediction_manager.PREDICTORS_CONFIG = overlay
         try:
-            return PipelineOrchestrator(season=season, selected_predictors=selected).run_pre_game(dry_run=False)
+            return PipelineOrchestrator(
+                season=season, selected_predictors=selected, forecast_days=forecast_days,
+                forecast_run_ids=run_ids,
+            ).run_pre_game(dry_run=False)
         finally:
             prediction_manager.PREDICTORS_CONFIG = original

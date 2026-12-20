@@ -19,6 +19,7 @@ Typically run via a entry point in the root directory of the project.
 """
 
 import logging
+import sqlite3
 import time
 from datetime import datetime, timedelta
 
@@ -26,7 +27,9 @@ from flask import Flask, flash, jsonify, render_template, request
 
 from src.config import config
 from src.forecast_jobs.api import _loopback, _origin, create_forecast_api
+from src.forecast_jobs.predictions import _validate as validate_prediction_params
 from src.forecast_runtime.app import create_forecast_runtime
+from src.forecast_runtime.upcoming import read_upcoming
 from src.games_api.api import api as api_blueprint
 from src.games_api.games import (
     get_game_counts_by_date,
@@ -79,6 +82,22 @@ def create_app(predictor, *, forecast_runtime=None):
                 or not _loopback(request.remote_addr or "")):
             return jsonify(error="unsafe_request"), 403
         return jsonify(operations=forecast_runtime.catalog())
+
+    @app.get("/api/forecast/upcoming")
+    def forecast_upcoming():
+        if (_origin(request.scheme, request.environ.get("HTTP_HOST", "")) is None
+                or not _loopback(request.remote_addr or "")):
+            return jsonify(error="unsafe_request"), 403
+        try:
+            params = validate_prediction_params({"season": request.args.get("season", "Current")})
+        except ValueError:
+            return jsonify(error="invalid_season"), 400
+        try:
+            resolve = getattr(forecast_runtime, "selected_bundles", None)
+            selected = resolve() if resolve is not None else {}
+            return jsonify(read_upcoming(params.season, DB_PATH, selected))
+        except (OSError, ValueError, sqlite3.Error):
+            return jsonify(error="unavailable"), 503
 
     @app.route("/")
     def home():

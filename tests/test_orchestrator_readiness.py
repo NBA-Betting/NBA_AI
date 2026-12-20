@@ -22,6 +22,8 @@ def pipeline(tmp_path, monkeypatch):
             game_id TEXT, status INTEGER, date_time_utc TEXT,
             season TEXT DEFAULT '2026-2027', season_type TEXT DEFAULT 'Regular Season',
             status_text TEXT DEFAULT 'Scheduled')""")
+        conn.execute("CREATE TABLE Betting (game_id TEXT, espn_current_spread REAL, espn_current_total REAL)")
+        conn.execute("CREATE TABLE Features (game_id TEXT PRIMARY KEY, feature_set TEXT)")
         conn.executemany(
             "INSERT INTO Games (game_id, status, date_time_utc) VALUES (?, 1, '2099-10-20T23:00:00Z')",
             [("0022600001",), ("0022600002",)],
@@ -153,6 +155,53 @@ def test_today_uses_eastern_dates_and_supported_season(pipeline, monkeypatch, da
             ("started", f"{day}T{offset:02}:00:00Z", "2026-2027", "Regular Season", "Scheduled"),
         ])
     assert pipeline._stage_find_todays_games()["game_ids"] == ["regular"]
+
+
+@pytest.mark.parametrize("today, last_tipoff, exclusive_end", [
+    ("2026-10-29", "2026-11-05T04:59:59Z", "2026-11-05T05:00:00Z"),
+    ("2027-03-11", "2027-03-18T03:59:59Z", "2027-03-18T04:00:00Z"),
+])
+def test_seven_eastern_dates_only_predict_eligible_games(
+    pipeline, monkeypatch, today, last_tipoff, exclusive_end,
+):
+    now = datetime.fromisoformat(f"{today}T18:00:00+00:00")
+    monkeypatch.setattr(orchestrator, "get_utc_now", lambda: now)
+    monkeypatch.setattr(orchestrator, "get_current_eastern_datetime", lambda: now.astimezone(orchestrator.get_eastern_tz()))
+    with sqlite3.connect(pipeline.db_path) as conn:
+        conn.execute("DELETE FROM Games")
+        conn.executemany("INSERT INTO Games VALUES (?, ?, ?, ?, ?, ?)", [
+            ("last-date", 1, last_tipoff, "2026-2027", "Post Season", "Scheduled"),
+            ("today", 1, f"{today}T18:00:01Z", "2026-2027", "Regular Season", "Scheduled"),
+            ("no-status-text", 1, f"{today}T18:00:02Z", "2026-2027", "Regular Season", None),
+            ("started", 1, f"{today}T18:00:00Z", "2026-2027", "Regular Season", "Scheduled"),
+            ("in-progress", 2, last_tipoff, "2026-2027", "Regular Season", "Scheduled"),
+            ("preseason", 1, last_tipoff, "2026-2027", "Pre Season", "Scheduled"),
+            ("postponed", 1, last_tipoff, "2026-2027", "Regular Season", "PPD"),
+            ("other-season", 1, last_tipoff, "2025-2026", "Regular Season", "Scheduled"),
+            ("next-window", 1, exclusive_end, "2026-2027", "Regular Season", "Scheduled"),
+        ])
+    assert pipeline._stage_find_todays_games()["game_ids"] == ["today"]
+    with sqlite3.connect(pipeline.db_path) as conn:
+        conn.executemany("INSERT INTO Features VALUES (?, ?)", [
+            (gid, '{"Home_PPG": 110}') for gid in ("today", "no-status-text", "last-date")
+        ])
+
+    forecast = orchestrator.PipelineOrchestrator("2026-2027", pipeline.db_path, forecast_days=7)
+    monkeypatch.setattr(forecast, "_stage_refresh_injuries", lambda _: {"status": "ok"})
+    monkeypatch.setattr(forecast, "_stage_refresh_betting", lambda _: {"status": "ok"})
+    monkeypatch.setattr(
+        prediction_manager, "make_pre_game_predictions",
+        lambda ids, name, **kwargs: {gid: {"pred_home_score": 110} for gid in ids},
+    )
+    result = forecast.run_pre_game()
+    assert result["status"] == "success"
+    assert result["errors"] == result["warnings"] == []
+    assert result["stages"]["find_games"]["game_ids"] == ["today", "no-status-text", "last-date"]
+    assert result["predictions_generated"] == 3
+    with sqlite3.connect(pipeline.db_path) as conn:
+        assert conn.execute("SELECT game_id, predictor FROM Predictions ORDER BY game_id").fetchall() == [
+            ("last-date", "Baseline"), ("no-status-text", "Baseline"), ("today", "Baseline"),
+        ]
 
 
 def test_missing_season_schedule_is_an_error(pipeline):

@@ -1,7 +1,7 @@
 import importlib.util
 import json
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
@@ -59,18 +59,48 @@ def fixture_file(path, contents=b"fixture"):
     path.write_bytes(contents)
 
 
+@pytest.mark.parametrize("forecast_days", [1, 7])
 @pytest.mark.parametrize("select_tree", [False, True])
-def test_selected_pipeline_uses_bundle_paths_and_an_isolated_phase3_cache(pipeline, monkeypatch, select_tree):
+def test_selected_pipeline_uses_bundle_paths_and_an_isolated_phase3_cache(
+    pipeline, monkeypatch, select_tree, forecast_days,
+):
+    from src.forecast_runtime import provisional
     from src.forecast_runtime.inference import run_selected_pre_game
 
     module, config = pipeline
     calls = {}
+    preparations = []
+    scoped = False
+
+    def prepare(*args):
+        preparations.append(args)
+        return {"game": {}}
+
+    @contextmanager
+    def scope(inputs):
+        nonlocal scoped
+        assert inputs == {"game": {}}
+        scoped = True
+        try:
+            yield
+        finally:
+            scoped = False
+
+    monkeypatch.setattr(provisional, "prepare_feature_sets", prepare)
+    monkeypatch.setattr(provisional, "provisional_feature_inputs", scope)
     with TemporaryDirectory() as directory:
         root = Path(directory)
         monkeypatch.setattr(module, "PROJECT_ROOT", root / "live")
-        bundles = {name: root / "bundle" / name for name in ("linear", "mlp", "phase3", "phase5")}
+        layouts = {"Linear": "linear", "MLP": "mlp", "Phase3": ".", "Phase5": "artifacts/phase5"}
         if select_tree:
-            bundles["tree"] = root / "bundle/tree"
+            layouts["Tree"] = "tree"
+        run_ids = {name: f"{index:032x}" for index, name in enumerate(layouts, 1)}
+        bundles = {
+            name.lower(): root / "private" / "runs" / run_ids[name] / layout
+            if forecast_days == 7 else root / "bundle" / name.lower()
+            for name, layout in layouts.items()
+        }
+        if select_tree:
             for filename in ("home_model.json", "away_model.json", "scaler.json"):
                 fixture_file(bundles["tree"] / filename)
         else:
@@ -89,6 +119,7 @@ def test_selected_pipeline_uses_bundle_paths_and_an_isolated_phase3_cache(pipeli
         }).encode())
 
         def record(name, paths):
+            assert scoped == (forecast_days == 7 and name in {"Linear", "Tree", "MLP"})
             calls[name] = paths
             if name == "Phase3":
                 cache = Path(paths["cache_dir"])
@@ -102,20 +133,51 @@ def test_selected_pipeline_uses_bundle_paths_and_an_isolated_phase3_cache(pipeli
                 (vectors / "123.npz").write_bytes(b"updated")
 
         manager = manager_stub(monkeypatch, config, record)
+        native_predict = manager.make_pre_game_predictions
+        original_prediction = {"home_win_probability": 0.55}
+        saved = {}
+
+        def predict(ids, name, **kwargs):
+            native_predict(ids, name, **kwargs)
+            if forecast_days == 7 and name not in layouts:
+                raise RuntimeError("unrelated model failed")
+            return {"game": original_prediction}
+
+        def save(predictions, name, *, db_path):
+            assert db_path == "stub"
+            saved[name] = predictions["game"]
+
         def stub_live_stages(self, *, dry_run):
             assert dry_run is False
-            result = self._stage_generate_predictions(["game"], dry_run)
-            return result
+            assert self._forecast_days == forecast_days
+            return self._stage_generate_predictions(["game"], dry_run)
 
+        monkeypatch.setattr(manager, "make_pre_game_predictions", predict)
+        monkeypatch.setattr(manager, "save_predictions", save)
         monkeypatch.setattr(module.PipelineOrchestrator, "run_pre_game", stub_live_stages)
-        result = run_selected_pre_game("2025-2026", json.dumps({k: str(v) for k, v in bundles.items()}))
+        payload = json.dumps({k: str(v) for k, v in bundles.items()})
+        result = run_selected_pre_game("2025-2026", payload, **({"forecast_days": 7} if forecast_days == 7 else {}))
+        expected = ["Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble"]
+        if forecast_days == 7:
+            expected = [name for name in expected if name in layouts]
         assert result["status"] == "ok"
-        assert result["predictions_generated"] == 7
-        assert list(calls) == ["Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble"]
+        assert result["error"] is result["warning"] is None
+        assert result["predictions_generated"] == len(expected)
+        assert list(calls) == list(saved) == expected
+        assert preparations == ([(["game"], "stub", "2025-2026", "now")] if forecast_days == 7 else [])
+        assert not scoped
+        assert original_prediction == {"home_win_probability": 0.55}
+        if forecast_days == 7:
+            assert saved == {name: {**original_prediction, "_forecast_run_id": run_ids[name]} for name in expected}
+            assert all(prediction is not original_prediction for prediction in saved.values())
+        else:
+            assert saved == dict.fromkeys(expected, original_prediction)
         assert calls["Linear"] == [str(bundles["linear"] / "model.joblib")]
         assert calls["MLP"] == [str(bundles["mlp"] / "model.pth")]
-        assert calls["Tree"] == ([str(bundles["tree"] / name) for name in ("home_model.json", "away_model.json")]
-                                 if select_tree else ["configured tree"])
+        if select_tree:
+            assert calls["Tree"] == [str(bundles["tree"] / name) for name in ("home_model.json", "away_model.json")]
+        elif forecast_days == 1:
+            assert calls["Tree"] == ["configured tree"]
         assert Path(calls["Phase3"]["checkpoint"]) == phase3 / "model/best.pt"
         assert Path(calls["Phase3"]["config"]) == phase3 / "model/config.yaml"
         assert not Path(calls["Phase3"]["cache_dir"]).exists()

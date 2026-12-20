@@ -60,9 +60,9 @@ def fake_process(monkeypatch, *, result, expected_season, selected=None):
     orchestrator = ModuleType("src.pipeline.orchestrator")
 
     class Pipeline:
-        def __init__(self, *, season):
+        def __init__(self, *, season, forecast_days=1):
             assert selected is None
-            calls.append(season)
+            calls.append((season, forecast_days))
 
         def run_pre_game(self, *, dry_run):
             assert dry_run is False
@@ -73,9 +73,9 @@ def fake_process(monkeypatch, *, result, expected_season, selected=None):
     orchestrator.PipelineOrchestrator = Pipeline
     inference = ModuleType("src.forecast_runtime.inference")
 
-    def run_selected(season, payload):
+    def run_selected(season, payload, *, forecast_days=1):
         assert json.loads(payload) == selected
-        calls.append(season)
+        calls.append((season, forecast_days))
         return result
 
     inference.run_selected_pre_game = run_selected
@@ -118,7 +118,7 @@ def test_success_dispatches_pre_game_only(service, monkeypatch, params, expected
     calls = fake_process(monkeypatch, result={"status": "success", "errors": [], "predictions_generated": count},
                          expected_season=expected_season)
     job = wait_for_job(service, params)
-    assert calls == [expected_season]
+    assert calls == [(expected_season, 7)]
     assert job == {"run_id": job["run_id"], "operation": "generate_predictions", "state": "succeeded",
                    "progress": 100, "error": None, "logs": ["Running pre-game predictions.", message]}
     assert capsys.readouterr() == ("", "")
@@ -136,7 +136,7 @@ def test_success_dispatches_pre_game_only(service, monkeypatch, params, expected
 def test_unsuccessful_runs_are_not_reported_as_success(service, monkeypatch, result, message, capsys, caplog):
     calls = fake_process(monkeypatch, result=result, expected_season="Current")
     job = wait_for_job(service, {})
-    assert calls == ["Current"]
+    assert calls == [("Current", 7)]
     assert job == {"run_id": job["run_id"], "operation": "generate_predictions", "state": "failed",
                    "progress": 10, "error": "operation_failed", "logs": ["Running pre-game predictions.", message]}
     assert "private/path" not in caplog.text
@@ -175,7 +175,7 @@ def test_forecast_api_uses_server_selection_without_mutating_parent(monkeypatch,
                 sleep(0.01)
             assert job["state"] == "succeeded"
             assert job["logs"] == ["Running pre-game predictions.", "Pre-game predictions generated."]
-            assert calls == ["Current"]
+            assert calls == [("Current", 7)]
         finally:
             worker.close()
         assert dict(app.config) == config_before

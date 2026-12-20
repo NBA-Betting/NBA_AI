@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from src.forecast_runtime.inference import bundle_arguments
+from src.forecast_runtime.inference import FORECAST_DAYS, bundle_arguments
 
 from .service import JobContext, Operation
 
@@ -31,11 +31,11 @@ try:
     if len(sys.argv) == 4:
         from src.forecast_runtime.inference import run_selected_pre_game
 
-        result = run_selected_pre_game(sys.argv[2], sys.argv[3])
+        result = run_selected_pre_game(sys.argv[2], sys.argv[3], forecast_days={FORECAST_DAYS})
     else:
         from src.pipeline.orchestrator import PipelineOrchestrator
 
-        result = PipelineOrchestrator(season=sys.argv[2]).run_pre_game(dry_run=False)
+        result = PipelineOrchestrator(season=sys.argv[2], forecast_days={FORECAST_DAYS}).run_pre_game(dry_run=False)
     if result["status"] == "partial":
         sys.exit({_PARTIAL})
     if result["status"] != "success" or result["errors"]:

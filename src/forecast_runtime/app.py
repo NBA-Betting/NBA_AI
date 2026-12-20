@@ -49,11 +49,17 @@ def _take_owner_lock(root: Path):
 
 class ForecastRuntime:
     def __init__(self, private_root: Path, service: ForecastJobService,
-                 catalog: Callable[[], list[dict]]):
+                 catalog: Callable[[], list[dict]],
+                 *, resolve_bundles: Callable[[], dict[str, Path]] | None = None):
         self.service = service
         self._private_root = private_root
         self._catalog = catalog
+        self._resolve_bundles = resolve_bundles
         self._owner = None
+
+    def selected_bundles(self) -> dict[str, Path]:
+        """Resolve and validate the currently published bundles without starting the worker."""
+        return self._resolve_bundles() if self._resolve_bundles is not None else {}
 
     def start(self) -> None:
         if self._owner is not None:
@@ -119,4 +125,4 @@ def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime
              "enabled": True, "unavailable_reason": None, "fields": []},
         ]
 
-    return ForecastRuntime(private_root, service, catalog)
+    return ForecastRuntime(private_root, service, catalog, resolve_bundles=selected)
