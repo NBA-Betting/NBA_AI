@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
-from src.predictions.temporal_pilot import Game, replay
+from src.predictions.temporal_pilot import Game, released_slates, replay
 
 
 def game(game_id, tip, home, away, hs, aws):
@@ -32,6 +32,17 @@ def test_replay_uses_only_released_previous_eastern_dates():
     assert rows['next'].features != rows['morning'].features
     assert rows['morning'].game.home_win == 1
     assert rows['evening'].game.home_win == 0
+
+
+def test_shared_release_includes_boundary_but_not_the_next_second():
+    ready = game('ready', '2025-11-08T23:00:00+00:00', 'A', 'B', 105, 100)
+    late = game('late', '2025-11-08T23:00:01+00:00', 'C', 'D', 101, 99)
+    first = game('first', '2025-11-09T08:00:00+00:00', 'A', 'B', 122, 112)
+    second = game('second', '2025-11-09T20:00:00+00:00', 'C', 'D', 98, 102)
+    _, (cutoff, slate, released) = list(released_slates([second, ready, first, late]))
+    assert cutoff.isoformat() == '2025-11-09T07:00:00+00:00'
+    assert slate == [first, second]
+    assert released == [ready]
 
 
 def fixture(path, *, overlap=False):

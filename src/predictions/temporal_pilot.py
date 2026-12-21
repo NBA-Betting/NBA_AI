@@ -106,29 +106,37 @@ def _sigmoid(value):
     return 1 / (1 + math.exp(-max(-50.0, min(50.0, value))))
 
 
-def replay(games):
-    """Build pregame rows using a conservative previous-date release rule.
+def released_slates(games):
+    """Yield a shared pregame cutoff, its slate, and newly released previous games.
 
-    Every game on the same Eastern date uses only older dates. We further
-    require an eight-hour delay from the prior tip to the earliest T-60
-    cutoff in the slate. This is a proxy, not proof of historical availability.
+    The cutoff is earliest T−60 on an Eastern date. Earlier tips must also
+    have had eight hours to finish. This is an availability proxy, not proof.
     """
     ordered = sorted(games, key=lambda game: (game.tip, game.game_id))
-    form = defaultdict(lambda: deque(maxlen=WINDOW))
-    ratings = defaultdict(lambda: 1500.0)
     release = 0
     for day, slate_iter in groupby(ordered, key=lambda game: game.day):
         slate = list(slate_iter)
-        known_limit = slate[0].tip - timedelta(hours=9)  # 8h delay plus T-60.
+        cutoff = slate[0].tip - timedelta(hours=1)
+        known_limit = cutoff - timedelta(hours=8)
+        start = release
         while release < len(ordered) and ordered[release].day < day and ordered[release].tip <= known_limit:
-            previous = ordered[release]
+            release += 1
+        yield cutoff, slate, ordered[start:release]
+
+
+def replay(games):
+    """Build pregame rows and fixed Elo using only released previous results."""
+    form = defaultdict(lambda: deque(maxlen=WINDOW))
+    ratings = defaultdict(lambda: 1500.0)
+    for _, slate, released in released_slates(games):
+        for previous in released:
             form[previous.home].append((previous.day, previous.home_score - previous.away_score))
             form[previous.away].append((previous.day, previous.away_score - previous.home_score))
             expected = _sigmoid(math.log(10) * (ratings[previous.home] - ratings[previous.away] + HOME_ELO) / 400)
             delta = ELO_K * (previous.home_win - expected)
             ratings[previous.home] += delta
             ratings[previous.away] -= delta
-            release += 1
+        day = slate[0].day
         for game in slate:
             home, away = form[game.home], form[game.away]
             if min(len(home), len(away)) < MIN_HISTORY:
@@ -161,10 +169,10 @@ def _metrics(p, y, loss):
             'accuracy': float(np.mean((p >= .5) == y)), 'reliability': reliability}
 
 
-def _paired_intervals(rows, losses):
+def paired_log_loss(days, losses, comparisons):
+    """Compute paired deltas on the same games with calendar-week resampling."""
     weeks = defaultdict(list)
-    for index, row in enumerate(rows):
-        day = row.game.day
+    for index, day in enumerate(days):
         weeks[day - timedelta(days=day.weekday())].append(index)
     blocks = list(weeks.values())
     summary = {'week_blocks': len(blocks), 'comparisons': {}}
@@ -172,8 +180,8 @@ def _paired_intervals(rows, losses):
         rng = np.random.default_rng(SEED)
         draws = rng.integers(0, len(blocks), (BOOTSTRAPS, len(blocks)))
         sizes = np.array([len(block) for block in blocks])[draws].sum(axis=1)
-    for name in ('elo', 'legacy_score', 'logistic_elo'):
-        deltas = losses['logistic_full'] - losses[name]
+    for name, (challenger, baseline) in comparisons.items():
+        deltas = losses[challenger] - losses[baseline]
         interval = None
         if len(blocks) > 1:
             sums = np.array([deltas[block].sum() for block in blocks])[draws].sum(axis=1)
@@ -216,7 +224,9 @@ def evaluate(games, coverage, train_season, test_season):
             'train_season': train_season, 'evaluation_season': test_season, 'coverage': coverage,
             'training': _record_dates(train), 'evaluation': _record_dates(test),
             'metrics': {name: _metrics(estimates[name], y_test, losses[name]) for name in MODELS},
-            'paired_log_loss': _paired_intervals(test, losses)}
+            'paired_log_loss': paired_log_loss([row.game.day for row in test], losses, {
+                name: ('logistic_full', name) for name in ('elo', 'legacy_score', 'logistic_elo')
+            })}
 
 
 def main():
