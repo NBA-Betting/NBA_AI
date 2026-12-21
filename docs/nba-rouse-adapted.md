@@ -21,6 +21,12 @@ Rouse minus historical: paired log-loss difference **+0.03248**, descriptive 95%
 - The original 22-feature upstream implementation matched the published features across 1,075 reference games and produced refit probabilities within `5e-11` on the upstream published test set. Those results do not transfer to the 15-input retrained model. The adaptation deliberately excludes unavailable possession, shooting-foul, rebound-opportunity and historical injury/suspension inputs. It does not infer today's roster or player availability.
 - Both candidates reuse the earlier Eastern-date / eight-hour release rule and earliest scheduled tip minus one hour. Availability is retrospectively reconstructed from a disposable snapshot, not a certified pre-tip ingestion log. The evaluation dates were previously inspected.
 
+## Use as an experimental alternative
+
+- **Config:** Prepare data, then select **Rouse Adapted (experimental)** explicitly. Its readiness uses the fixed 2025–26 fit and 2026–27 evaluation history, independently of legacy split controls. Standard bulk selection does not include Rouse. A completed training run shows log loss, Brier, winner accuracy, and evaluation coverage; a draft still needs an explicit model run and the regular publication confirmation.
+- **Forecast:** the experimental training operation stages the numeric model and its report in a private run. Select that run through the existing activation flow only if you want it in Forecast. Running training alone does not activate it. Rouse is not part of default generation or Ensemble.
+- **Games API:** `predictor=Rouse` requests the stored Rouse result when one has been published. Do not expect scores, spreads, or a substitute probability on ineligible games. Requests without a model override still use `Tree` in the project configuration.
+
 ## Reproduce
 
 ```bash
@@ -28,4 +34,4 @@ python -B -m src.predictions.rouse_model --db <disposable-snapshot.sqlite> \
   --out <new-output-directory>/rouse-adapted.json > rouse-evaluation.json
 ```
 
-The artifact is numeric JSON, not a serialized executable object. The isolated run retained the source file byte for byte. All 58 focused and adjacent tests passed. No production database, default, model activation, or publication changed.
+The artifact is numeric JSON, not a serialized executable object. The isolated run retained the source file byte for byte. The first repeat detected final-bit rounding differences from unordered player iteration; after ordering the rotation calculation, independent runs with different Python hash seeds produced byte-identical model and report files. All 58 focused and adjacent tests passed before that correction; all 45 targeted model and feature tests passed afterward. No production database, default, model activation, or publication changed.

@@ -162,6 +162,13 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
         page.reload(wait_until='domcontentloaded')
         linear_checkbox = page.get_by_role('checkbox', name='Linear', exact=False)
         playwright.expect(linear_checkbox).to_be_enabled(timeout=12_000)
+        rouse = page.get_by_role('checkbox', name='Rouse Adapted (experimental)', exact=True)
+        playwright.expect(rouse).to_be_visible()
+        standard = page.get_by_role('checkbox', name='Select all standard models', exact=True)
+        standard.check()
+        playwright.expect(linear_checkbox).to_be_checked()
+        playwright.expect(rouse).not_to_be_checked()
+        standard.uncheck()
         tree = page.get_by_role('checkbox', name='Tree', exact=True)
         playwright.expect(tree).to_have_count(1)
         # Runtime availability varies; when installed, inspect and edit the

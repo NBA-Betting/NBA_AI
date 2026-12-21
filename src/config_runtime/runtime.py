@@ -15,7 +15,7 @@ GENERATE = 'config_generate_draft'
 PUBLISH = 'config_publish_draft'
 PREPARE = models.PREPARE_DATA_OPERATION_ID
 PRIVATE_OPERATIONS = (UPDATE_OPERATION, PREPARE, GENERATE, PUBLISH)
-MODEL_OPERATIONS = ('train_ridge', 'train_xgboost', 'train_mlp')
+MODEL_OPERATIONS = ('train_ridge', 'train_xgboost', 'train_mlp', 'train_rouse')
 
 
 def operations(root, db_path, get_job, layouts):
@@ -98,11 +98,16 @@ class ConfigRuntime:
         selections = params['models']
         cutoff = params.get('cutoff_date', '2026-03-31')
         validation = params.get('val_season', '2025-2026')
+        plan = models.training_requests(selections, cutoff_date=cutoff, val_season=validation,
+                                        settings=params.get('settings'))
         result = models.prepared_data_result(self.root, self.service.get_job, prepared_id)
-        if not result or not result['ready'] or (result['cutoff_date'], result['val_season']) != (cutoff, validation):
+        selected = {row['model'] for row in plan['requests']} | set(plan['skipped_formula_models'])
+        if (selected - {'rouse'} and
+                (not result or not result['ready'] or (result['cutoff_date'], result['val_season']) != (cutoff, validation))):
             raise ValueError('A matching ready data check is required')
-        return models.enqueue_training(self.service.submit, selections, cutoff_date=cutoff,
-                                       val_season=validation, settings=params.get('settings'))
+        if 'rouse' in selected and (not result or result.get('rouse', {}).get('ready') is not True):
+            raise ValueError('A Rouse-ready data check is required')
+        return models.submit_training_plan(self.service.submit, plan)
 
     @staticmethod
     def _schedule_view(record, schedules):

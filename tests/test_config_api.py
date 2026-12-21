@@ -34,7 +34,9 @@ def test_disabled_reads_and_request_guards(app):
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json | {"models": []} == dict(enabled=False, models=[], jobs=[], schedules=[],
                                                  updates=dict(history=[], last_success_at=None))
-    assert [row["label"] for row in response.json["models"]] == ["Baseline", "Linear", "Tree", "MLP"]
+    assert [row["label"] for row in response.json["models"]] == [
+        "Baseline", "Linear", "Tree", "MLP", "Rouse Adapted (experimental)",
+    ]
     assert client.get("/api/config/results/" + "a" * 32).json == dict(
         prepared=None, training=None, draft=None, publication=None)
     assert client.get("/api/config/schedules/" + "a" * 32 + "/history").json == {"history": []}

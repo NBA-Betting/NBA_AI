@@ -27,9 +27,12 @@ _MODELS = {
     'linear': ('Linear', 'train_ridge', 'Ridge regression on 43 historical features'),
     'tree': ('Tree', 'train_xgboost', 'XGBoost with Optuna tuning on the same historical features'),
     'mlp': ('MLP', 'train_mlp', '256–128–64 neural network with Huber loss'),
+    'rouse': ('Rouse Adapted (experimental)', 'train_rouse',
+              'L1 home-win probability model; regular season only, with no fallback for missing history.'),
 }
 _SETTING_FIELDS = {'tree': frozenset({'xgb_trials'}), 'mlp': frozenset({'epochs', 'patience'})}
 _TRAINABLE = tuple(model for model, (_, operation, _) in _MODELS.items() if operation)
+_LEGACY_TRAINABLE = tuple(model for model in _TRAINABLE if model != 'rouse')
 _BY_OPERATION = {_MODELS[model][1]: model for model in _TRAINABLE}
 _MAE_KEYS = ('home_mae', 'away_mae', 'avg_score_mae', 'spread_mae')
 PREPARE_DATA_OPERATION_ID = 'prepare_data'
@@ -41,8 +44,9 @@ _READINESS_COUNTS = ('historical_rows', 'incomplete_games', 'duplicate_games',
 
 
 def model_catalog() -> list[dict]:
-    """Describe the four Config models without changing the advanced catalog."""
+    """Describe the Config models without changing the advanced catalog."""
     advanced = {row['id']: row for row in training.training_catalog()}
+    advanced.setdefault('train_rouse', dict(enabled=False, unavailable_reason='Trainer unavailable', fields=[]))
     return [
         dict(model=model, label=label, operation=operation, trainable=operation is not None,
              details=details, available=advanced[operation]['enabled'] if operation else True,
@@ -63,10 +67,11 @@ def training_requests(models: list[str] | str, *, cutoff_date: str = '2026-03-31
     """Validate the whole selection and return fixed operation/params requests.
 
     Pass a list of Config model keys, or the literal 'all' for the trainable
-    subset. Baseline appears only in skipped_formula_models if selected.
+    legacy subset. Rouse must be selected explicitly. Baseline appears only
+    in skipped_formula_models if selected.
     """
     if models == 'all':
-        models = list(_TRAINABLE)
+        models = list(_LEGACY_TRAINABLE)
     if not isinstance(models, list) or not models:
         raise ValueError('Select at least one Config model.')
     if any(not isinstance(model, str) or model not in _MODELS for model in models):
@@ -82,12 +87,14 @@ def training_requests(models: list[str] | str, *, cutoff_date: str = '2026-03-31
         raise ValueError('Unsupported training settings for the selected models.')
 
     operations = training.training_operations()
-    params = _split_params(cutoff_date, val_season)
+    params = _split_params(cutoff_date, val_season) if models != ['rouse'] else {}
     requests = []
     for model in models:
         operation = _MODELS[model][1]
         if operation is not None:
-            model_params = params | settings.get(model, {})
+            if operation not in operations:
+                raise ValueError('Selected trainer is unavailable.')
+            model_params = {} if model == 'rouse' else params | settings.get(model, {})
             operations[operation].validate(model_params)
             requests.append(dict(model=model, operation=operation, params=model_params))
     return dict(requests=requests, skipped_formula_models=[model for model in models if model == 'baseline'])
@@ -103,6 +110,11 @@ def enqueue_training(submit: Callable[[str, dict], str], models: list[str] | str
     training_requests() and hand its requests to that owner.
     """
     plan = training_requests(models, cutoff_date=cutoff_date, val_season=val_season, settings=settings)
+    return submit_training_plan(submit, plan)
+
+
+def submit_training_plan(submit: Callable[[str, dict], str], plan: dict) -> dict:
+    """Submit an already validated plan after the caller's readiness gates."""
     jobs = [dict(model=item['model'], operation=item['operation'],
                  run_id=submit(item['operation'], item['params'])) for item in plan['requests']]
     return dict(jobs=jobs, skipped_formula_models=plan['skipped_formula_models'])
@@ -140,8 +152,26 @@ def _usable_inputs(when, season, home, away, raw_features, feature_names) -> boo
         return False
 
 
+def _rouse_readiness(db: sqlite3.Connection) -> dict | None:
+    """Verify the fixed Rouse cohorts using the trainer's feature adapter."""
+    try:
+        from src.predictions.rouse_model import EVALUATION, TRAIN
+        from src.predictions.rouse_snapshot import load_training_rows
+
+        rows = load_training_rows(db, (TRAIN, EVALUATION))
+    except (ImportError, sqlite3.Error, ValueError, TypeError, OverflowError) as error:
+        # An older/incomplete snapshot must not break the independent legacy check.
+        logging.getLogger(__name__).info('Rouse readiness unavailable: %s', type(error).__name__)
+        return None
+    train = [row.game for row in rows if row.game.season == TRAIN]
+    validation = [row.game for row in rows if row.game.season == EVALUATION]
+    ready = (len({game.home_win for game in train}) == 2 and bool(validation)
+             and max(game.day for game in train) < min(game.day for game in validation))
+    return dict(ready=ready, n_train=len(train), n_val=len(validation))
+
+
 def data_readiness(db_path: Path | str, *, cutoff_date: str = '2026-03-31',
-                   val_season: str = '2025-2026') -> dict:
+                   val_season: str = '2025-2026', _include_rouse: bool = False) -> dict:
     """Read historical quality and split evidence from one read-only SQLite snapshot.
 
     historical_rows counts completed regular/postseason Games rows, regardless
@@ -202,6 +232,7 @@ def data_readiness(db_path: Path | str, *, cutoff_date: str = '2026-03-31',
                         n_val += 1
                     else:
                         n_train += 1
+            rouse = _rouse_readiness(db) if _include_rouse else None
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
         # Keep paths and raw SQLite messages out of job logs, but retain the
         # failing phase and the standard code for a subsequent diagnosis.
@@ -212,7 +243,8 @@ def data_readiness(db_path: Path | str, *, cutoff_date: str = '2026-03-31',
     ready = n_train > 0 and n_val > 0 and not invalid and not any(n > 1 for n in candidates.values())
     return dict(**split, ready=ready, historical_rows=historical, incomplete_games=len(incomplete),
                 duplicate_games=sum(n > 1 for n in seen.values()), invalid_candidate_rows=invalid,
-                n_train=n_train, n_val=n_val, candidate_seasons=sorted(candidate_seasons))
+                n_train=n_train, n_val=n_val, candidate_seasons=sorted(candidate_seasons),
+                **({'rouse': rouse} if rouse is not None else {}))
 
 
 def prepare_data_operation(db_path: Path | str) -> Operation[dict[str, str]]:
@@ -231,7 +263,7 @@ def prepare_data_operation(db_path: Path | str) -> Operation[dict[str, str]]:
 
     def run(context: JobContext, params: dict[str, str]) -> None:
         try:
-            summary = data_readiness(source, **params)
+            summary = data_readiness(source, **params, _include_rouse=True)
         except RuntimeError:
             context.log('Training data is unavailable or cannot be snapshotted safely.')
             raise
@@ -275,9 +307,16 @@ def prepared_data_result(private_root: Path, get_job: Callable[[str], Mapping[st
             return None
         result = json.loads(raw)
         expected = {'run_id', 'prepared_at', 'cutoff_date', 'val_season', 'ready', *_READINESS_COUNTS}
-        if (not isinstance(result, dict) or set(result) not in (expected, expected | {'candidate_seasons'})
+        if (not isinstance(result, dict) or set(result) - {'candidate_seasons', 'rouse'} != expected
                 or result['run_id'] != run_id):
             return None
+        if 'rouse' in result:
+            rouse = result['rouse']
+            if (not isinstance(rouse, dict) or rouse.keys() != {'ready', 'n_train', 'n_val'}
+                    or type(rouse['ready']) is not bool
+                    or any(type(rouse[k]) is not int or rouse[k] < 0 for k in ('n_train', 'n_val'))
+                    or (rouse['ready'] and (rouse['n_train'] < 2 or not rouse['n_val']))):
+                return None
         if 'candidate_seasons' in result:
             seasons = result['candidate_seasons']
             if (not isinstance(seasons, list) or any(not isinstance(season, str) or not season for season in seasons)
@@ -336,9 +375,37 @@ def _read_result(path: Path, model: str, source: str, run_id: str | None) -> dic
                 train_seasons=seasons('train_seasons'), val_season=seasons('val_season'))
 
 
+def _read_rouse_result(path: Path, run_id: str, created_at: object) -> dict | None:
+    try:
+        _entry(path, directory=False)
+        if path.stat().st_size > 1_048_576:
+            return None
+        report = json.loads(path.read_text(encoding='utf-8'))
+        if report['protocol'] != 'nba-rouse-adapted-v1':
+            return None
+        train, validation = report['train_season'], report['evaluation_season']
+        if (train, validation) != ('2025-2026', '2026-2027'):
+            return None
+        scores = report['standalone']['metrics']
+        n, population = scores['n'], report['coverage'][validation]['valid_finals']
+        if type(n) is not int or type(population) is not int or not 0 < n <= population:
+            return None
+        loss, brier, accuracy = (scores[name] for name in ('log_loss', 'brier', 'accuracy'))
+        if not all(type(value) in (int, float) and 0 <= value < math.inf for value in (loss, brier, accuracy)):
+            return None
+        if brier > 1 or accuracy > 1:
+            return None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return dict(model='rouse', operation='train_rouse', source='staged', run_id=run_id,
+                metrics=dict(log_loss=loss, brier=brier, win_accuracy=accuracy, n_samples=n, coverage=n / population),
+                version=None, cutoff_date=None, created_at=created_at if isinstance(created_at, str) else None,
+                train_seasons=[train], val_season=[validation])
+
+
 def staged_training_result(private_root: Path, get_job: Callable[[str], Mapping[str, Any] | None],
                            layouts: Mapping[str, BundleLayout], run_id: str) -> dict | None:
-    """Read evaluation from a succeeded legacy job and its complete private bundle.
+    """Read evaluation from a succeeded training job and its complete private bundle.
 
     Pass the same server-owned layouts as Forecast activation. Unknown IDs,
     other operations, missing bundles and unavailable evaluation return None.
@@ -354,18 +421,21 @@ def staged_training_result(private_root: Path, get_job: Callable[[str], Mapping[
         return None
     model = _BY_OPERATION[operation]
     layout = layouts.get(operation)
-    if layout is None or layout.model != model or 'metadata.json' not in layout.artifacts:
+    result_file = 'evaluation.json' if model == 'rouse' else 'metadata.json'
+    if layout is None or layout.model != model or result_file not in layout.artifacts:
         return None
     try:
         root = _bundle_path(_private_root(private_root), run_id, layout)
     except ValueError:
         return None
-    return _read_result(root / 'metadata.json', model, 'staged', run_id)
+    if model == 'rouse':
+        return _read_rouse_result(root / result_file, run_id, job.get('created_at'))
+    return _read_result(root / result_file, model, 'staged', run_id)
 
 
 def legacy_training_result(models_root: Path, model: str) -> dict | None:
     """Read shipped/direct-training metadata (not an active-bundle claim)."""
-    if model not in _TRAINABLE:
+    if model not in _LEGACY_TRAINABLE:
         return None
     folder = Path(models_root) / model
     try:

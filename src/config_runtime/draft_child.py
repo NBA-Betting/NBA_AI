@@ -1,5 +1,6 @@
 """Fixed inference entry point for a disposable Config database snapshot."""
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import sys
@@ -24,10 +25,14 @@ def main(payload):
     results = {}
     if fixtures:
         ids = [game["game_id"] for game in fixtures]
-        features = prepare_feature_sets(ids, snapshot, season, generated_at.strftime("%Y-%m-%dT%H:%M:%SZ"))
         bundles = {key: Path(path) for key, path in payload["bundles"].items()}
-        with selected_predictor_overlay(bundles), provisional_feature_inputs(features):
-            results = make_pre_game_predictions(ids, payload["model"], save=False)
+        provisional = nullcontext()
+        if payload["model"] != "Rouse":
+            features = prepare_feature_sets(ids, snapshot, season, generated_at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            provisional = provisional_feature_inputs(features)
+        source = {"db_path": snapshot} if payload["model"] == "Rouse" else {}
+        with selected_predictor_overlay(bundles), provisional:
+            results = make_pre_game_predictions(ids, payload["model"], save=False, **source)
     return {
         "draft_id": payload["draft_id"],
         "model": payload["model"],

@@ -315,6 +315,7 @@ def test_legacy_result_and_formula_catalog(workflow, tmp_path, monkeypatch):
     assert [(r['model'], r['label'], r['trainable'], r['operation'], r['available']) for r in catalog] == [
         ('baseline', 'Baseline', False, None, True), ('linear', 'Linear', True, 'train_ridge', True),
         ('tree', 'Tree', True, 'train_xgboost', False), ('mlp', 'MLP', True, 'train_mlp', True),
+        ('rouse', 'Rouse Adapted (experimental)', True, 'train_rouse', True),
     ]
     assert workflow.legacy_training_result(tmp_path, 'baseline') is None
     folder = tmp_path / 'tree'

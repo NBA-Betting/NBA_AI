@@ -207,16 +207,25 @@
     const result = (job, branch) => resultCache.get(job?.run_id)?.[branch];
     const shortId = id => id ? id.slice(0, 8) : '';
     const metricLabels = {home_mae: 'Home score MAE', away_mae: 'Away score MAE', avg_score_mae: 'Average score MAE',
-        spread_mae: 'Spread MAE', win_accuracy: 'Win accuracy', n_samples: 'Validation samples'};
+        spread_mae: 'Spread MAE', win_accuracy: 'Win accuracy', n_samples: 'Validation samples',
+        log_loss: 'Log loss', brier: 'Brier score', coverage: 'Evaluation coverage'};
+    const probabilityScore = new Intl.NumberFormat(undefined, {maximumFractionDigits: 5});
     const modelInputs = () => [...el('models').querySelectorAll('input[name="models"]')];
     const split = () => ({cutoff_date: el('cutoff').value, val_season: el('validation-season').value});
     const matchesSplit = readiness => readiness?.cutoff_date === split().cutoff_date &&
         readiness?.val_season === split().val_season;
 
+    const selectionIsReady = ({ready, rouseReady}, selected) => selected.length > 0 &&
+        selected.every(input => input.value === 'rouse' ? rouseReady : ready);
+
     function trainingDetails(training) {
         return list([
             ...Object.entries(metricLabels).filter(([key]) => Number.isFinite(training.metrics?.[key]))
-                .map(([key, label]) => `${label}: ${(key === 'win_accuracy' ? percent : count).format(training.metrics[key])}`),
+                .map(([key, label]) => {
+                    const formatter = ['win_accuracy', 'coverage'].includes(key) ? percent :
+                        ['log_loss', 'brier'].includes(key) ? probabilityScore : count;
+                    return `${label}: ${formatter.format(training.metrics[key])}`;
+                }),
             ...(training.cutoff_date ? [`Training cutoff: ${training.cutoff_date}`] : []),
             ...(training.val_season?.length ? [`Validation season: ${training.val_season.join(', ')}`] : []),
             ...(training.train_seasons?.length ? [`Training seasons: ${training.train_seasons.join(', ')}`] : [])
@@ -230,12 +239,14 @@
         const readiness = result(preparation, 'prepared');
         const ready = readiness?.ready === true && readiness.run_id === preparation?.run_id &&
             matchesSplit(readiness);
+        const rouseReady = readiness?.rouse?.ready === true && readiness.run_id === preparation?.run_id;
         const trainingJobs = jobs().filter(job => models.some(model => model.operation === job.operation));
         const version = el('predictor').value;
         const choices = trainingJobs.flatMap(job => {
             const run = result(job, 'training');
             const model = models.find(item => item.operation === job.operation);
-            return run?.run_id === job.run_id && model?.available ? [{id: run.run_id, model: model.label,
+            return run?.run_id === job.run_id && model?.available ? [{id: run.run_id,
+                model: model.model === 'rouse' ? 'Rouse' : model.label,
                 label: `${model.label} · ${stamp(run.created_at)} · ${shortId(run.run_id)}`}] : [];
         });
         if (models.some(model => model.model === 'baseline' && model.available)) {
@@ -248,7 +259,7 @@
         const preview = choices.find(choice => choice.id === version);
         const canPublish = draft?.draft_id === draftJob?.run_id && draft?.predictions?.length > 0 &&
             draft.model === preview?.model && (version === 'baseline' || draft.model_version === version) && !publication;
-        return {models, preparation, readiness, ready, trainingJobs, choices, preview, predictionJobs, draftJob, draft,
+        return {models, preparation, readiness, ready, rouseReady, trainingJobs, choices, preview, predictionJobs, draftJob, draft,
             publication, canPublish};
     }
 
@@ -295,7 +306,7 @@
     }
 
     function renderForecast() {
-        const {models, preparation, readiness, ready, trainingJobs, choices, predictionJobs, draftJob, draft,
+        const {models, preparation, readiness, ready, rouseReady, trainingJobs, choices, predictionJobs, draftJob, draft,
             publication, canPublish} = forecastContext();
         indicator('prepare', preparation, active(preparation) ? `${name(preparation)}: readiness check` : ready ?
             'Data ready for this training and validation split.' : readiness ? (matchesSplit(readiness) ?
@@ -316,7 +327,8 @@
                 `Invalid candidate rows: ${readiness.invalid_candidate_rows} · Training rows: ${readiness.n_train} · Validation rows: ${readiness.n_val}`,
                 ...(!readiness.n_train ? ['No training games remain. Choose a later cutoff with games from another season, or add earlier history.'] : []),
                 ...(!readiness.n_val ? ['No validation games match this season before the cutoff. Choose a season with completed games.'] : []),
-                ...(seasons.length ? [`Seasons with usable games: ${seasons.join(', ')}.`] : [])
+                ...(seasons.length ? [`Seasons with usable games: ${seasons.join(', ')}.`] : []),
+                ...(readiness.rouse ? [`Rouse Adapted: ${rouseReady ? 'ready' : 'not ready'} · ${count.format(readiness.rouse.n_train)} training, ${count.format(readiness.rouse.n_val)} evaluation games.`] : [])
             ], '')] : []),
             ...(preparation ? [activity(preparation, 'Readiness check')] : [])
         ]);
@@ -332,14 +344,17 @@
         }
         const available = inputs.filter(input => !input.disabled);
         const selected = available.filter(input => input.checked);
-        el('select-all').disabled = !available.length;
-        el('select-all').checked = available.length > 0 && selected.length === available.length;
-        el('select-all').indeterminate = selected.length > 0 && selected.length < available.length;
+        const standard = available.filter(input => input.value !== 'rouse');
+        const standardSelected = standard.filter(input => input.checked).length;
+        el('select-all').disabled = !standard.length;
+        el('select-all').checked = standard.length > 0 && standardSelected === standard.length;
+        el('select-all').indeterminate = standardSelected > 0 && standardSelected < standard.length;
+        const canTrain = selectionIsReady({ready, rouseReady}, selected);
         const ongoingTraining = trainingJobs.find(active);
         indicator('train', ongoingTraining, ongoingTraining ? `${name(ongoingTraining)}: training selected models` :
-            !ready ? 'Waiting for data readiness.' : trainNotice || (trainingJobs.length ?
-                `${name(trainingJobs[0])}: see results and activity.` : 'Choose models to train.'));
-        el('train').disabled = !enabled() || !ready || !selected.length || Boolean(ongoingTraining);
+            selected.length && !canTrain ? 'Waiting for data readiness for the selected models.' :
+                trainNotice || (trainingJobs.length ? `${name(trainingJobs[0])}: see results and activity.` : 'Choose models to train.'));
+        el('train').disabled = !enabled() || !canTrain || Boolean(ongoingTraining);
         const recent = ongoingTraining ?? trainingJobs[0];
         const logs = (recent?.logs ?? []).slice(-5);
         const modelLabel = models.find(model => model.operation === recent?.operation)?.label;
@@ -537,16 +552,17 @@
             renderForecast();
         });
         el('models').addEventListener('change', event => {
-            if (event.target === el('select-all')) modelInputs().filter(input => !input.disabled)
+            if (event.target === el('select-all')) modelInputs().filter(input => !input.disabled && input.value !== 'rouse')
                 .forEach(input => { input.checked = event.target.checked; });
             renderForecast();
         });
         el('predictor').addEventListener('change', renderForecast);
         el('prepare').addEventListener('click', () => submit('prepare', split()));
         el('train').addEventListener('click', () => {
-            const {ready, preparation} = forecastContext();
-            if (!ready) return;
+            const context = forecastContext();
             const selected = modelInputs().filter(input => input.checked && !input.disabled);
+            if (!selectionIsReady(context, selected)) return;
+            const {preparation} = context;
             const settings = selectedTrainingSettings(selected);
             if (settings === null) return;
             submit('train', {...split(), prepared_run_id: preparation.run_id,

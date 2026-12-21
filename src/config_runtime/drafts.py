@@ -23,7 +23,7 @@ from src.forecast_runtime.upcoming import PREDICTION_RUN_KEY
 
 GENERATE_DRAFT = "config_generate_draft"
 PUBLISH_DRAFT = "config_publish_draft"
-_MODELS = {"Baseline": "baseline", "Linear": "linear", "Tree": "tree", "MLP": "mlp"}
+_MODELS = {"Baseline": "baseline", "Linear": "linear", "Tree": "tree", "MLP": "mlp", "Rouse": "rouse"}
 _BASELINE_VERSION = "formula-v1"
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CHILD = "import runpy, sys; sys.path.insert(0, sys.argv[1]); runpy.run_module('src.config_runtime.draft_child', run_name='__main__')"
@@ -41,7 +41,7 @@ def _validate_generate(params: dict[str, Any]) -> DraftParams:
         raise ValueError("Unexpected draft parameter.")
     model = params.get("model")
     if not isinstance(model, str) or model not in _MODELS:
-        raise ValueError("Select Baseline, Linear, Tree, or MLP.")
+        raise ValueError("Select Baseline, Linear, Tree, MLP, or Rouse Adapted (experimental).")
     run_id = params.get("run_id")
     if (model == "Baseline" and "run_id" in params) or (model != "Baseline" and not _is_run_id(run_id)):
         raise ValueError("Only trained models require a valid training run ID.")
@@ -161,7 +161,7 @@ def draft_operations(private_root: Path, db_path: Path,
     root = Path(private_root).absolute()
     db_path = Path(db_path).absolute()
     allowlist = {operation: layout for operation, layout in layouts.items()
-                 if layout.model in {"linear", "tree", "mlp"}}
+                 if layout.model in set(_MODELS.values()) - {"baseline"}}
 
     def resolve(model: str, run_id: str) -> Path:
         try:
