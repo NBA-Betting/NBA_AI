@@ -189,6 +189,33 @@ def test_selected_pipeline_uses_bundle_paths_and_an_isolated_phase3_cache(
         assert manager.PREDICTORS_CONFIG is config["predictors"]
 
 
+def test_rouse_explicit_run_only_has_probability_and_no_legacy_inputs(pipeline, monkeypatch, tmp_path):
+    from src.forecast_runtime import provisional
+    from src.forecast_runtime.inference import run_selected_pre_game
+
+    module, config = pipeline
+    run_id = 'a' * 32
+    bundle = tmp_path / 'runs' / run_id / 'rouse'
+    fixture_file(bundle / 'model.json')
+    manager = manager_stub(monkeypatch, config, lambda *_: pytest.fail('unexpected legacy predictor'))
+    saved = []
+
+    def predict(ids, name, *, save, skipped, db_path):
+        assert (ids, name, save, skipped, db_path) == (['game'], 'Rouse', False, {}, 'stub')
+        assert manager.PREDICTORS_CONFIG['Rouse']['model_paths'] == [str(bundle / 'model.json')]
+        return {'game': {'pred_home_win_pct': 0.6}}
+
+    monkeypatch.setattr(manager, 'make_pre_game_predictions', predict)
+    monkeypatch.setattr(manager, 'save_predictions', lambda values, model, **kw: saved.append((values, model, kw)))
+    monkeypatch.setattr(provisional, 'prepare_feature_sets', lambda *_: pytest.fail('unexpected legacy features'))
+    monkeypatch.setattr(module.PipelineOrchestrator, 'run_pre_game',
+                        lambda self, *, dry_run: self._stage_generate_predictions(['game'], dry_run))
+    result = run_selected_pre_game('2025-2026', json.dumps({'rouse': str(bundle)}), forecast_days=7)
+    assert result['status'] == 'ok' and result['predictions_generated'] == 1
+    assert saved == [({'game': {'pred_home_win_pct': 0.6, '_forecast_run_id': run_id}}, 'Rouse', {'db_path': 'stub'})]
+    assert 'Rouse' not in manager.PREDICTORS_CONFIG
+
+
 def test_manual_cli_discovery_uses_existing_defaults(pipeline, monkeypatch, capsys):
     module, config = pipeline
     calls = []

@@ -189,7 +189,7 @@ def test_normal_composition_activates_phase5_and_resolves_selected_predictions(t
     response = client.get("/api/forecast/catalog")
     assert response.status_code == 200
     rows = {row["id"]: row for row in response.json["operations"]}
-    assert list(rows) == ["train_ridge", "train_xgboost", "train_mlp", "train_phase3",
+    assert list(rows) == ["train_ridge", "train_xgboost", "train_mlp", "train_rouse", "train_phase3",
                           "train_phase5", "generate_predictions", "activate"]
     assert rows["train_phase5"]["unavailable_reason"] == "Phase 5 L1 cache is unavailable."
     assert not any(row["enabled"] for row in rows.values())

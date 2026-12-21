@@ -25,6 +25,7 @@ from src.forecast_jobs.service import JobContext, Operation
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _LEGACY_SCRIPT = 'scripts/train_legacy_models.py'
+_ROUSE_SCRIPT = 'src/predictions/rouse_model.py'
 _PHASE3_SCRIPT = 'scripts/train_phase2.py'
 _PHASE3_CONFIG = 'configs/transformer/phase3.yaml'
 _SOURCE_UNSAFE_EXIT = 23
@@ -104,6 +105,8 @@ class _Trainer:
 
     def argv(self, root: Path, values: dict[str, int | str]) -> list[str]:
         args = [str(_PROJECT_ROOT / self.script)]
+        if self.script == _ROUSE_SCRIPT:
+            return args + ['--out', str(root / 'rouse' / 'model.json')]
         if self.config is None:
             args += ['--models', self.model, '--output-dir', str(root)]
         else:
@@ -132,6 +135,8 @@ _TRAINERS = (
              _LEGACY_FIELDS + (_Field('epochs', 'Epochs', 'integer', 200, 1, 1000),
                                _Field('patience', 'Patience', 'integer', 25, 1, 1000)),
              _LEGACY_DEPS, ('mlp/model.pth', 'mlp/metadata.json')),
+    _Trainer('rouse', 'Rouse Adapted (experimental)', _ROUSE_SCRIPT, (),
+             ('numpy', 'sklearn'), ('rouse/model.json', 'rouse/evaluation.json')),
     _Trainer('phase3', 'Phase 3', _PHASE3_SCRIPT,
              (_Field('epochs', 'Epochs', 'integer', 100, 1, 1000),
               _Field('device', 'Device', 'select', 'cuda', options=('cuda',))),
@@ -344,7 +349,7 @@ def _run_cli(script: str, *args: str) -> None:
     """Run the trusted CLI against one private snapshot, never the shared DB."""
     import runpy
     import sqlite3
-    from contextlib import closing, contextmanager
+    from contextlib import closing, contextmanager, redirect_stdout
 
     from src import database
 
@@ -353,17 +358,30 @@ def _run_cli(script: str, *args: str) -> None:
         try:
             configured = Path(database.DB_PATH)
             legacy = Path(script) == _PROJECT_ROOT / _LEGACY_SCRIPT
-            if legacy:
+            rouse = Path(script) == _PROJECT_ROOT / _ROUSE_SCRIPT
+            if legacy or rouse:
                 _regular_identity(configured.lstat())
             elif configured.is_symlink():
                 raise OSError('source SQLite path is a symlink')
             source = configured.resolve(strict=True)
-            if legacy:
+            if legacy or rouse:
                 _snapshot_legacy_database(source, target)
             else:
                 _copy_quiescent_database(source, target)
         except (OSError, RuntimeError, sqlite3.Error):
             raise SystemExit(_SOURCE_UNSAFE_EXIT) from None
+
+        if rouse:
+            flag, path = args
+            if flag != '--out':
+                raise ValueError('expected staged Rouse output path')
+            model = Path(path)
+            model.parent.mkdir(parents=True, exist_ok=True)
+            sys.argv = [script, '--db', str(target), '--out', str(model)]
+            with model.with_name('evaluation.json').open('x', encoding='utf-8') as report:
+                with redirect_stdout(report):
+                    runpy.run_path(script, run_name='__main__')
+            return
 
         # Only the completed, private copy is immutable; live WAL visibility
         # was handled by the read-only source connection during backup.

@@ -524,6 +524,11 @@ class PipelineOrchestrator:
         if not published_only and len(predictors_to_run) >= 3:  # Baseline + at least 2 others
             predictors_to_run.append("Ensemble")
 
+        # The experimental probability model is opt-in and never contributes
+        # toward the threshold that runs the existing ensemble.
+        if "Rouse" in (self._forecast_run_ids if published_only else self._selected_predictors):
+            predictors_to_run.append("Rouse")
+
         logger.info(f"Available predictors: {predictors_to_run}")
         total_preds = 0
         results_by_predictor = {}
@@ -544,9 +549,10 @@ class PipelineOrchestrator:
                     if forecast_features is None:
                         forecast_features = prepare_feature_sets(game_ids, self.db_path, self.resolved_season, cutoff)
                     inputs = provisional_feature_inputs(forecast_features)
+                source = {"db_path": self.db_path} if predictor_name == "Rouse" else {}
                 with inputs:
                     predictions = make_pre_game_predictions(
-                        game_ids, predictor_name, save=False, skipped=skipped
+                        game_ids, predictor_name, save=False, skipped=skipped, **source
                     )
                 run_id = self._forecast_run_ids.get(predictor_name)
                 if run_id and predictions:

@@ -17,6 +17,7 @@ LAYOUT = {
     'train_ridge': ('linear/model.joblib', 'linear/scaler.json', 'linear/metadata.json'),
     'train_xgboost': ('tree/home_model.json', 'tree/away_model.json', 'tree/scaler.json', 'tree/metadata.json'),
     'train_mlp': ('mlp/model.pth', 'mlp/metadata.json'),
+    'train_rouse': ('rouse/model.json', 'rouse/evaluation.json'),
     'train_phase3': ('model/best.pt', 'model/config.yaml', 'cache/game_features.pt',
                      'cache/season_index.pt', 'cache/gamestates_cache.pt', 'cache/team_mapping.json',
                      'cache/player_mapping.json', 'cache/player_experience.json', 'cache/projected_rosters.json'),
@@ -38,7 +39,7 @@ def test_catalog_fields_and_defaults(monkeypatch):
     assert [row['id'] for row in catalog] == list(LAYOUT) == list(training.training_operations())
     legacy = [('cutoff_date', 'date', '2026-03-31'), ('val_season', 'text', '2025-2026')]
     fields = [legacy, legacy + [('xgb_trials', 'integer', 50)],
-              legacy + [('epochs', 'integer', 200), ('patience', 'integer', 25)],
+              legacy + [('epochs', 'integer', 200), ('patience', 'integer', 25)], [],
               [('epochs', 'integer', 100), ('device', 'select', 'cuda')]]
     for row, expected in zip(catalog, fields, strict=True):
         assert set(row) == {'id', 'label', 'kind', 'enabled', 'unavailable_reason', 'fields'}
@@ -386,5 +387,5 @@ def assert_source_rejected(tmp_path, monkeypatch, source, *, model='train_ridge'
 def test_missing_dependency_disables_only_affected_model(monkeypatch):
     monkeypatch.setattr(training, 'find_spec', lambda name: None if name == 'optuna' else object())
     catalog = training.training_catalog()
-    assert [row['enabled'] for row in catalog] == [True, False, True, True]
+    assert [row['enabled'] for row in catalog] == [True, False, True, True, True]
     assert catalog[1]['unavailable_reason'] == 'Training dependency is missing: optuna.'

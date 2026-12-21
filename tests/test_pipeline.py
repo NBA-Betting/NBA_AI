@@ -42,7 +42,7 @@ class TestPredictorRegistry:
     def test_all_predictors_registered(self):
         from src.predictions.prediction_manager import VALID_PREDICTORS
 
-        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble"}
+        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble", "Rouse"}
         assert expected == VALID_PREDICTORS
 
 

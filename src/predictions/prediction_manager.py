@@ -83,6 +83,7 @@ VALID_PREDICTORS = {
     "Phase5",
     "Phase3",
     "Ensemble",
+    "Rouse",
 }
 
 PREDICTOR_IMPORTS = {
@@ -93,6 +94,7 @@ PREDICTOR_IMPORTS = {
     "Phase5": ("src.pipeline.phase5_predictor", "Phase5Predictor"),
     "Phase3": ("src.pipeline.phase3_predictor", "Phase3Predictor"),
     "Ensemble": ("src.pipeline.ensemble_predictor", "EnsemblePredictor"),
+    "Rouse": ("src.predictions.prediction_engines.rouse_predictor", "RousePredictor"),
 }
 
 
@@ -115,7 +117,7 @@ def determine_predictor_class(predictor_name):
     return _get_predictor_class(predictor_name), predictor_name
 
 
-def create_predictor(predictor_name, historical=False):
+def create_predictor(predictor_name, historical=False, *, db_path=None):
     """
     Instantiate a predictor with its configured model paths.
 
@@ -127,13 +129,15 @@ def create_predictor(predictor_name, historical=False):
     kwargs = {
         "model_paths": PREDICTORS_CONFIG.get(predictor_name, {}).get("model_paths", [])
     }
+    if predictor_name == 'Rouse' and db_path is not None:
+        kwargs['db_path'] = db_path
     if historical and "historical" in inspect.signature(predictor_class).parameters:
         kwargs["historical"] = True
     return predictor_class(**kwargs)
 
 
 @log_execution_time(average_over="game_ids")
-def make_pre_game_predictions(game_ids, predictor_name=None, save=True, skipped=None):
+def make_pre_game_predictions(game_ids, predictor_name=None, save=True, skipped=None, *, db_path=None):
     """Predict the games with the named predictor (optionally saving them).
     If a dict is passed as `skipped`, it receives the games the predictor
     deliberately didn't predict, {game_id: reason}."""
@@ -144,7 +148,8 @@ def make_pre_game_predictions(game_ids, predictor_name=None, save=True, skipped=
         f"Generating pre-game predictions for {len(game_ids)} games using predictor '{predictor_name}'."
     )
 
-    predictor_instance = create_predictor(predictor_name)
+    predictor_instance = (create_predictor(predictor_name, db_path=db_path) if db_path is not None
+                          else create_predictor(predictor_name))
 
     # Create the predictions
     pre_game_predictions = predictor_instance.make_pre_game_predictions(game_ids)

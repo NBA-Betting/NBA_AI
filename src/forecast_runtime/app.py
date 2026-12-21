@@ -18,6 +18,7 @@ _LAYOUTS = {
         "home_model.json", "away_model.json", "scaler.json", "metadata.json",
     )),
     "train_mlp": BundleLayout("mlp", "mlp", ("model.pth", "metadata.json")),
+    "train_rouse": BundleLayout("rouse", "rouse", ("model.json", "evaluation.json")),
     "train_phase3": BundleLayout("phase3", ".", (
         "model/best.pt", "model/config.yaml", "cache/game_features.pt", "cache/season_index.pt",
         "cache/gamestates_cache.pt", "cache/team_mapping.json", "cache/player_mapping.json",

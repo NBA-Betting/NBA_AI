@@ -12,6 +12,7 @@ from src.forecast_runtime.upcoming import bundle_run_id
 FORECAST_DAYS = 7
 _MODEL_NAMES = {
     "linear": "Linear", "tree": "Tree", "mlp": "MLP", "phase3": "Phase3", "phase5": "Phase5",
+    "rouse": "Rouse",
 }
 _LEGACY_FILES = {
     "linear": ("model.joblib",),
@@ -39,6 +40,8 @@ def _model_paths(model: str, root: Path, scratch: Path):
         # Linear and Tree load their sidecar scaler beside the native files;
         # MLP loads normalization from the checkpoint.
         return [str(root / name) for name in _LEGACY_FILES[model]]
+    if model == "rouse":
+        return [str(root / "model.json")]
     if model == "phase3":
         cache = scratch / "phase3-cache"
         cache.mkdir()
