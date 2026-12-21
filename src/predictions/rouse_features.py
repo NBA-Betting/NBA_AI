@@ -189,7 +189,8 @@ def _rotation(games: list[TeamGame], *, adapted: bool) -> tuple[float, ...]:
     recent_share = _shares(recent)
     continuity = sum(min(share, recent_share.get(p, 0)) for p, share in _shares(old).items())
     daily = [_shares(clock) for clock in clocks[-10:]]
-    volatility = sum(sum(abs(a.get(p, 0) - b.get(p, 0)) for p in a.keys() | b.keys())
+    volatility = sum(sum(abs(a.get(p, 0) - b.get(p, 0))
+                         for p in sorted(a.keys() | b.keys()))
                      for a, b in zip(daily, daily[1:])) / 18
     starters = [{p for p, row in roster.items() if _observed(row.starter)}
                 for roster in rosters[-6:]]
