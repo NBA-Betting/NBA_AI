@@ -565,8 +565,10 @@
             const {preparation} = context;
             const settings = selectedTrainingSettings(selected);
             if (settings === null) return;
-            submit('train', {...split(), prepared_run_id: preparation.run_id,
-                models: selected.map(input => input.value), ...(Object.keys(settings).length ? {settings} : {})});
+            const models = selected.map(input => input.value);
+            const splitParams = models.some(model => model !== 'rouse') ? split() : {};
+            submit('train', {...splitParams, prepared_run_id: preparation.run_id,
+                models, ...(Object.keys(settings).length ? {settings} : {})});
         });
         el('generate').addEventListener('click', () => {
             const {preview} = forecastContext();

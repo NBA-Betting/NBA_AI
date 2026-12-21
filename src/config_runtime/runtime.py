@@ -96,6 +96,8 @@ class ConfigRuntime:
     def enqueue_training(self, params):
         prepared_id = params['prepared_run_id']
         selections = params['models']
+        if selections == ['rouse'] and params.keys() & {'cutoff_date', 'val_season'}:
+            raise ValueError('Rouse Adapted uses a fixed training split.')
         cutoff = params.get('cutoff_date', '2026-03-31')
         validation = params.get('val_season', '2025-2026')
         plan = models.training_requests(selections, cutoff_date=cutoff, val_season=validation,

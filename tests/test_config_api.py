@@ -147,3 +147,32 @@ def test_selected_model_settings_are_validated_before_enqueue(app, monkeypatch):
     assert [job["model"] for job in trained.json["jobs"]] == ["tree", "mlp"]
     assert submitted == [("train_xgboost", dict(**split, xgb_trials=4)),
                          ("train_mlp", dict(**split, epochs=5, patience=2))]
+
+
+def test_rouse_only_training_rejects_explicit_legacy_split(app, monkeypatch):
+    client, runtime, _ = app
+    runtime.start()
+    monkeypatch.setattr(
+        model_workflow, "prepared_data_result",
+        lambda *_: dict(ready=False, rouse=dict(ready=True, n_train=2, n_val=1)),
+    )
+    submitted = []
+
+    def submit(operation, params):
+        submitted.append((operation, params))
+        return "b" * 32
+
+    monkeypatch.setattr(runtime.service, "submit", submit)
+    base = dict(prepared_run_id="a" * 32, models=["rouse"])
+    for fields in (
+        {"cutoff_date": "not-a-date"},
+        {"cutoff_date": "2026-03-31"},
+        {"val_season": "2092-2093"},
+    ):
+        response = action(client, "train", **base, **fields)
+        assert (response.status_code, response.json, submitted) == (
+            400, {"error": "invalid_action"}, [],
+        )
+
+    assert action(client, "train", **base).status_code == 202
+    assert submitted == [("train_rouse", {})]
