@@ -28,6 +28,9 @@
     let trainNotice = '';
     let cutoffChosen = false;
     let validationChosen = false;
+    // Every available model starts selected; only the user's own choices
+    // override that (re-renders and late catalog loads keep them).
+    const modelChoices = new Map();
 
     const active = job => job?.state === 'queued' || job?.state === 'running';
     const jobs = () => {
@@ -338,17 +341,15 @@
         for (const input of inputs) {
             const model = models.find(item => item.model === input.value);
             input.disabled = !model?.available;
-            if (input.disabled) input.checked = false;
+            input.checked = !input.disabled && (modelChoices.get(input.value) ?? true);
             setText(`model-${input.value}`, model ? `${model.details}${model.available ? '' : ` · Unavailable${model.unavailable_reason ? `: ${model.unavailable_reason}` : ''}`}` : 'Model information unavailable.');
             renderModelSettings(input, model);
         }
         const available = inputs.filter(input => !input.disabled);
         const selected = available.filter(input => input.checked);
-        const standard = available.filter(input => input.value !== 'rouse');
-        const standardSelected = standard.filter(input => input.checked).length;
-        el('select-all').disabled = !standard.length;
-        el('select-all').checked = standard.length > 0 && standardSelected === standard.length;
-        el('select-all').indeterminate = standardSelected > 0 && standardSelected < standard.length;
+        el('select-all').disabled = !available.length;
+        el('select-all').checked = available.length > 0 && selected.length === available.length;
+        el('select-all').indeterminate = selected.length > 0 && selected.length < available.length;
         const canTrain = selectionIsReady({ready, rouseReady}, selected);
         const ongoingTraining = trainingJobs.find(active);
         indicator('train', ongoingTraining, ongoingTraining ? `${name(ongoingTraining)}: training selected models` :
@@ -552,8 +553,13 @@
             renderForecast();
         });
         el('models').addEventListener('change', event => {
-            if (event.target === el('select-all')) modelInputs().filter(input => !input.disabled && input.value !== 'rouse')
-                .forEach(input => { input.checked = event.target.checked; });
+            const changed = event.target === el('select-all')
+                ? modelInputs().filter(input => !input.disabled) : [event.target];
+            for (const input of changed) {
+                if (input.name !== 'models') continue;
+                if (input !== event.target) input.checked = event.target.checked;
+                modelChoices.set(input.value, input.checked);
+            }
             renderForecast();
         });
         el('predictor').addEventListener('change', renderForecast);

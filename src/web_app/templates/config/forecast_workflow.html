@@ -29,14 +29,14 @@
             <h3 class="h5">Train and validate</h3>
             <fieldset id="config-models" disabled>
                 <legend class="h6">Select one or more models</legend>
-                <label class="d-block mb-2"><input id="config-select-all" class="form-check-input" type="checkbox"> Select all standard models</label>
+                <label class="d-block mb-2"><input id="config-select-all" class="form-check-input" type="checkbox"> Select all models</label>
                 <div class="config-grid mb-3">
                     {% for key, label, description in [
                         ('baseline', 'Baseline', 'Team points-per-game formula. No training required.'),
                         ('linear', 'Linear', 'Ridge regression using historical features.'),
                         ('tree', 'Tree', 'Boosted decision trees.'),
                         ('mlp', 'MLP', 'Multilayer neural network.'),
-                        ('rouse', 'Rouse Adapted (experimental)', 'Win probabilities only. Select explicitly; fixed training and evaluation seasons.')] %}
+                        ('rouse', 'Rouse Adapted (experimental)', 'Win probabilities only; fixed training and evaluation seasons.')] %}
                     <div class="config-model-card border rounded p-2">
                         <label><input class="form-check-input" type="checkbox" name="models" value="{{ key }}"> <strong>{{ label }}</strong></label>
                         <p class="small mb-1">{{ description }}</p>
