@@ -8,18 +8,25 @@ always appear in the dashboard, with E2E coverage.
 - S2: "no me esta mostrando la informacion una vez concluido el partido acerca de home y away y tampoco cuando hago clic para ver el detalle de un partido" — finished games show scores, players and play-by-play in the list and the detail modal.
 - S3: "agregalo dentro de la funcion de actualizado para que sea considerada esta informacion" — the data update catches up past games stuck at status 1/2.
 - S4: "soluciona el tema de raiz" / "resolvamos los problemas de raiz" — root cause: NBA (Akamai) rejects the outdated browser identities in config.yaml (Chrome 87 / Firefox 72 / Chrome 58) and nba_api's default stats headers: cdn.nba.com returns 403 HTML, stats.nba.com hangs. A modern Firefox UA with nba.com Referer/Origin returns 200 on every endpoint. All NBA requests must use the configured modern headers.
+- S6: user chose "Mostrar solo el marcador final" for NBA Cup Final — collect PbP_Logs + GameStates for season_type 'NBA Cup Final' so the list/modal show score, players and PBP; it must never feed features, priors, training, caches, PBP enrichment or the dashboard. Boxscores (TeamBox/PlayerBox) stay Regular/Post only.
 - S5: "hagamos las pruebas e2e necesarios" — browser E2E for dashboard (probability-only model visible) and home page/detail modal of a finished game.
 
 ## Tasks
-- T1 S1 dashboard probability-only predictors — worker + verify — done (uncommitted)
-- T2 S3 stale status catch-up step in update_database — worker — done (uncommitted)
-- T3 S4 modern NBA headers in config.yaml + pass headers to nba_api stats endpoints + clear 403 diagnostics + opt-in live smoke test — inline
-- T4 S5 Playwright E2E (dashboard, home list, detail modal) — inline
-- T5 S2,S3 real data update to backfill stale games, verify UI — inline, needs DB backup
-- T6 commit work units
+- T1 S1 dashboard probability-only predictors — worker + verify — done, 326c7f6
+- T2 S3 stale status catch-up step in update_database — worker — done, f548674
+- T3 S4 modern NBA headers in config.yaml + pass headers to nba_api stats endpoints + clear 403 diagnostics + opt-in live smoke test — inline — done, f548674
+- T4 S5 Playwright E2E (dashboard, home list, detail modal) — inline — done, 8a9ff09
+- T5 S2,S3 real data update to backfill stale games, verify UI — inline — done (data only; backup /tmp/NBA_AI_starter.backup-pre-backfill.sqlite)
+- T7 S6 collect NBA Cup Final PBP/GameStates for display only; close stats leaks (parse_pbp_stats_v2 get_all_game_ids/get_season_game_ids, dashboard LIVE_GAMES_SQL) — worker — done, b5a8839
+- T6 commit work units — done: 326c7f6, f548674, 8a9ff09, b5a8839 (~890 authored lines; publish as 2 PRs if reviewers want ~400-line slices: dashboard+E2E, data access+Cup)
 
 ## Log
 - L1 (user): "ayudame a solucionar que los nuevos modelos simpre aparezcan en el dashboard una vez publicadas sus predicciones, otro tema que necesito que soluciones es que no me esta mostrando la informacion una vez concluido el partido acerca de home y away y tampoco cuando hago clic para ver el detalle de un partido, soluciona el tema de raiz"
 - L2 (user): "agregalo dentro de la funcion de actualizado para que sea considerada esta informacion"
 - L3 (user): "resolvamos los problemas de raiz y hagamos las pruebas e2e necesarios"; on data source: "existira una fuente publica que no tenga restricciones, igual investiga en github si disponemos de alguna fuente alternativa"; on E2E: "tengo instalado el venv, si necesitas activalo"
 - L4 (evidence): nba_api PR #716 (2026-10-22): cdn.nba.com 403s old Chrome UA; Firefox >=150 + Referer passes. Local probe: config pbp_live_headers 403 -> UA-only change 200; stats/schedule old headers ReadTimeout -> FF158 + www.nba.com Referer/Origin 200. ESPN public API also reachable (fallback not needed).
+- L5 (evidence): first real update (job-4) caught up all 83 stale games (stale=0) and collected PBP/GameStates for 95/96 finals; boxscores failed on a transient stats.nba.com DNS outage (re-running boxscore stage). Real browser check on MIN-PHX 0022600415: list Final 113-119, modal result/players/50 PBP rows, no JS errors.
+- L6 (user, on NBA Cup Final 0062600001 never collected by design): chose "Mostrar solo el marcador final" — collect PBP/GameStates for NBA Cup Final for display, but exclude it from features/training.
+- L7 (evidence): boxscore re-run collected 82/82 missing; current season Regular/Post finals missing boxscore=0, final state=0.
+- L8 (evidence, audit): collection selectors filter Regular/Post at database_update_manager.py:565-568 (pbp), :1166-1171 (game states), boxscores :1094-1129/:1227. Stats leaks if Cup rows exist: scripts/parse_pbp_stats_v2.py:163-188 (feeds PBPPlayerGameStatsV2 -> phase5 cache), dashboard LIVE_GAMES_SQL; PlayerBox-based leaks (rotation_ablation_inputs, collect_darko_dpm, export_starter_db) avoided by not widening boxscores. prior_states/features/l1/phase3/team_features/roster/rouse_snapshot/transformer filter already.
+- L9 (evidence): Cup Final 0062600001 loaded via real PBP/GameStates stages: 577 plays, final 94-84, game_data_finalized=1, boxscore_data_finalized=0, 0 PBPPlayerGameStatsV2 rows. Real browser: list Final 94-84, modal BOS by 10, players both teams, 50 PBP rows, no JS errors.
