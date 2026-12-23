@@ -165,6 +165,10 @@ def test_config_builds_private_draft_then_publishes_and_schedules(request):
         rouse = page.get_by_role('checkbox', name='Rouse Adapted (experimental)', exact=True)
         playwright.expect(rouse).to_be_visible()
         # Every available model starts checked; Rouse included.
+        for label in ('Baseline', 'Tree', 'MLP'):
+            box = page.get_by_role('checkbox', name=label, exact=True)
+            playwright.expect(box).to_be_enabled()
+            playwright.expect(box).to_be_checked()
         playwright.expect(linear_checkbox).to_be_checked()
         playwright.expect(rouse).to_be_checked()
         standard = page.get_by_role('checkbox', name='Select all models', exact=True)

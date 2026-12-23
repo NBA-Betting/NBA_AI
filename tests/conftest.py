@@ -58,6 +58,16 @@ def invalid_game_ids():
     ]
 
 
+@pytest.fixture(autouse=True)
+def isolated_forecast_jobs(tmp_path, monkeypatch):
+    """Never read the real worker state (.forecast_jobs): an activated model
+    there would otherwise join every daily-generation test. Tests that need a
+    private root still set their own."""
+    monkeypatch.setattr(
+        "src.forecast_runtime.app._PRIVATE_ROOT", tmp_path / "forecast-jobs"
+    )
+
+
 @pytest.fixture
 def mock_feature_set():
     """Return a mock feature set for predictor testing."""
