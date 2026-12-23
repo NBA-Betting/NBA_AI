@@ -96,6 +96,28 @@ class ForecastRuntime:
         return rows
 
 
+def _all_layouts() -> dict[str, BundleLayout]:
+    from src.forecast_runtime.phase5 import phase5_bundle_layout
+
+    return {
+        **_LAYOUTS,
+        "train_phase5": BundleLayout("phase5", "artifacts/phase5", (
+            "l1.pt", "l2.pt", "l3l4.pt", "metadata.json", "profiles.npz", "archetypes.npz",
+            "l1_vectors/summary.json",
+        ), expand=phase5_bundle_layout),
+    }
+
+
+def published_bundle(model: str, private_root: Path | None = None) -> Path | None:
+    """Verified bundle of the activated run for `model` (e.g. "rouse"), or None.
+
+    Reads active-bundles.json and revalidates the artifacts; raises ValueError
+    if the manifest or the bundle is invalid. Never scans for loose files.
+    """
+    root = _PRIVATE_ROOT if private_root is None else Path(private_root).absolute()
+    return active_bundle_paths(root, _all_layouts()).get(model)
+
+
 def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime:
     from src.config import config
     from src.config_runtime import runtime as settings
@@ -104,13 +126,7 @@ def create_forecast_runtime(private_root: Path | None = None) -> ForecastRuntime
     from src.forecast_runtime.training import training_catalog, training_operations
 
     private_root = _PRIVATE_ROOT if private_root is None else Path(private_root).absolute()
-    layouts = {
-        **_LAYOUTS,
-        "train_phase5": BundleLayout("phase5", "artifacts/phase5", (
-            "l1.pt", "l2.pt", "l3l4.pt", "metadata.json", "profiles.npz", "archetypes.npz",
-            "l1_vectors/summary.json",
-        ), expand=phase5_bundle_layout),
-    }
+    layouts = _all_layouts()
 
     def get_job(run_id):
         return service.get_job(run_id)

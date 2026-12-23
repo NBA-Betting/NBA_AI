@@ -446,6 +446,20 @@ class PipelineOrchestrator:
                         len(game_ids), self._forecast_days, today_str)
         return {"status": "ok", "game_ids": game_ids, "date": today_str}
 
+    @staticmethod
+    def _published_rouse_bundle():
+        """Latest activated Rouse bundle, or None (logged) when unavailable."""
+        from src.forecast_runtime.app import published_bundle
+
+        try:
+            bundle = published_bundle("rouse")
+        except (ValueError, OSError) as exc:
+            logger.warning("Rouse skipped: published model could not be verified (%s)", exc)
+            return None
+        if bundle is None:
+            logger.info("Rouse skipped: no published Rouse model")
+        return bundle
+
     def _stage_generate_predictions(self, game_ids: list[str], dry_run: bool) -> dict:
         """Stage: run all configured predictors and save predictions."""
         if dry_run:
@@ -524,10 +538,16 @@ class PipelineOrchestrator:
         if not published_only and len(predictors_to_run) >= 3:  # Baseline + at least 2 others
             predictors_to_run.append("Ensemble")
 
-        # The experimental probability model is opt-in and never contributes
-        # toward the threshold that runs the existing ensemble.
+        # The probability model never contributes toward the threshold that
+        # runs the existing ensemble. Daily generation adds it only when an
+        # activated, verified Rouse bundle exists.
+        rouse_bundle = None
         if "Rouse" in (self._forecast_run_ids if published_only else self._selected_predictors):
             predictors_to_run.append("Rouse")
+        elif not published_only and not self._selected_predictors:
+            rouse_bundle = self._published_rouse_bundle()
+            if rouse_bundle is not None:
+                predictors_to_run.append("Rouse")
 
         logger.info(f"Available predictors: {predictors_to_run}")
         total_preds = 0
@@ -550,11 +570,18 @@ class PipelineOrchestrator:
                         forecast_features = prepare_feature_sets(game_ids, self.db_path, self.resolved_season, cutoff)
                     inputs = provisional_feature_inputs(forecast_features)
                 source = {"db_path": self.db_path} if predictor_name == "Rouse" else {}
-                with inputs:
+                overlay = nullcontext()
+                run_id = self._forecast_run_ids.get(predictor_name)
+                if predictor_name == "Rouse" and rouse_bundle is not None:
+                    from src.forecast_runtime.inference import selected_predictor_overlay
+                    from src.forecast_runtime.upcoming import bundle_run_id
+
+                    overlay = selected_predictor_overlay({"rouse": rouse_bundle})
+                    run_id = bundle_run_id(rouse_bundle)
+                with inputs, overlay:
                     predictions = make_pre_game_predictions(
                         game_ids, predictor_name, save=False, skipped=skipped, **source
                     )
-                run_id = self._forecast_run_ids.get(predictor_name)
                 if run_id and predictions:
                     predictions = {gid: {**values, PREDICTION_RUN_KEY: run_id} for gid, values in predictions.items()}
                 save_predictions(predictions or {}, predictor_name, db_path=self.db_path)

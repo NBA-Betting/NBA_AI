@@ -24,7 +24,7 @@ Rouse minus historical: paired log-loss difference **+0.03248**, descriptive 95%
 ## Use as an experimental alternative
 
 - **Config:** Prepare data, then select **Rouse Adapted (experimental)** explicitly. Its readiness uses the fixed 2025–26 fit and 2026–27 evaluation history, independently of legacy split controls. Standard bulk selection does not include Rouse. A completed training run shows log loss, Brier, winner accuracy, and evaluation coverage; a draft still needs an explicit model run and the regular publication confirmation.
-- **Forecast:** the experimental training operation stages the numeric model and its report in a private run. Select that run through the existing activation flow only if you want it in Forecast. Running training alone does not activate it. Rouse is not part of default generation or Ensemble.
+- **Forecast:** the experimental training operation stages the numeric model and its report in a private run. Select that run through the existing activation flow only if you want it in Forecast. Running training alone does not activate it. Once a run is activated, every default daily pre-game generation (`run_pre_game`, `run_full`, cron `--mode=full`) also runs that verified bundle and stores its probabilities with the run ID; without an activated, valid Rouse bundle it is skipped with a log message, never an error. Rouse is never part of the Ensemble inputs or its threshold.
 - **Games API:** `predictor=Rouse` requests the stored Rouse result when one has been published. Do not expect scores, spreads, or a substitute probability on ineligible games. Requests without a model override still use `Tree` in the project configuration.
 
 ## Reproduce
