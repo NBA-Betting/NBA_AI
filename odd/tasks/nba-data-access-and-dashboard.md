@@ -11,6 +11,11 @@ always appear in the dashboard, with E2E coverage.
 - S6: user chose "Mostrar solo el marcador final" for NBA Cup Final — collect PbP_Logs + GameStates for season_type 'NBA Cup Final' so the list/modal show score, players and PBP; it must never feed features, priors, training, caches, PBP enrichment or the dashboard. Boxscores (TeamBox/PlayerBox) stay Regular/Post only.
 - S5: "hagamos las pruebas e2e necesarios" — browser E2E for dashboard (probability-only model visible) and home page/detail modal of a finished game.
 
+- S7: "habilita todos los modelos por defecto: baseline, linear, tree, mlp y rouse ya que no esta disponible" + "por defecto el check para todos los modelos, pero el usuario puede elegir que modelos permite entrenar o no" — in /config all 5 model checkboxes start checked, select-all includes Rouse, each can be unchecked. MLP: torch CPU installed in venv.
+- S8: Rouse: "tenemos que incorporarlo y que tengamos un proceso background que se ejecute y despues podamos publicarlo dentro de games y dahboard" + "debemos asegurarnos que este disponible para pmostrar" — train in the existing background job, publish, and show it in games and dashboard.
+- S9: games page: "Selector de modelo global" — a model dropdown (default Tree) drives list and modal; probability-only models show win % only.
+- S10: "Sí, en cada actualización diaria" — once published, the daily pre-game generation includes the latest published Rouse model; without one it is skipped with a warning.
+
 ## Tasks
 - T1 S1 dashboard probability-only predictors — worker + verify — done, 326c7f6
 - T2 S3 stale status catch-up step in update_database — worker — done, f548674
@@ -18,6 +23,10 @@ always appear in the dashboard, with E2E coverage.
 - T4 S5 Playwright E2E (dashboard, home list, detail modal) — inline — done, 8a9ff09
 - T5 S2,S3 real data update to backfill stale games, verify UI — inline — done (data only; backup /tmp/NBA_AI_starter.backup-pre-backfill.sqlite)
 - T7 S6 collect NBA Cup Final PBP/GameStates for display only; close stats leaks (parse_pbp_stats_v2 get_all_game_ids/get_season_game_ids, dashboard LIVE_GAMES_SQL) — worker — done, b5a8839
+- T8 S7 /config all models checked by default, select-all includes Rouse — inline — done, 3465207
+- T9 S9 games page global predictor selector — worker — done, afef55e
+- T10 S10 daily generation includes latest published Rouse — worker — done, e7575b8
+- T11 S8 train + publish Rouse with the real background job, verify games + dashboard — inline — done (data/ops only)
 - T6 commit work units — done: 326c7f6, f548674, 8a9ff09, b5a8839 (~890 authored lines; publish as 2 PRs if reviewers want ~400-line slices: dashboard+E2E, data access+Cup)
 
 ## Log
@@ -30,3 +39,6 @@ always appear in the dashboard, with E2E coverage.
 - L7 (evidence): boxscore re-run collected 82/82 missing; current season Regular/Post finals missing boxscore=0, final state=0.
 - L8 (evidence, audit): collection selectors filter Regular/Post at database_update_manager.py:565-568 (pbp), :1166-1171 (game states), boxscores :1094-1129/:1227. Stats leaks if Cup rows exist: scripts/parse_pbp_stats_v2.py:163-188 (feeds PBPPlayerGameStatsV2 -> phase5 cache), dashboard LIVE_GAMES_SQL; PlayerBox-based leaks (rotation_ablation_inputs, collect_darko_dpm, export_starter_db) avoided by not widening boxscores. prior_states/features/l1/phase3/team_features/roster/rouse_snapshot/transformer filter already.
 - L9 (evidence): Cup Final 0062600001 loaded via real PBP/GameStates stages: 577 plays, final 94-84, game_data_finalized=1, boxscore_data_finalized=0, 0 PBPPlayerGameStatsV2 rows. Real browser: list Final 94-84, modal BOS by 10, players both teams, 50 PBP rows, no JS errors.
+- L10 (user): "habilita todos los modelos por defecto: baseline, linear, tree, mlp y rouse ya que no esta disponible"; answers: "por defecto el check para todos los modelos, pero el usuario puede elegir que modelos permite entrenar o no"; MLP "Sí, torch CPU"; Rouse "tenemos que incorporarlo y que tengamos un proceso background que se ejecute y despues podamos publicarlo dentro de games y dahboard"; games "Selector de modelo global"; daily "Sí, en cada actualización diaria"; readiness "debemos asegurarnos que este disponible para pmostrar".
+- L11 (evidence): torch 2.16.0+cpu installed; MLP loads; fast suite 751 passed, 2 failed (optuna missing, train_legacy_models_cli). Rouse readiness on real DB: ready=True n_train=1055 n_val=256. Explorer: /config checkboxes have no `checked` (forecast_workflow.html:41), select-all excludes rouse (config.js:347-351,555); publication = Predictions rows 'Rouse' via drafts._publish (drafts.py:122-160); daily orchestrator includes Rouse only when selected/published job (orchestrator.py:497-530); games page uses single app.config PREDICTOR (app.py:66,181,196,214).
+- L12 (evidence): Rouse trained/activated/generated through the running app's background worker (start_app.py PID 106887 owns .forecast_jobs): train_rouse fb942fd2…, activate c720110c…, generate beca33ab…; 53 Rouse predictions 2026-12-24..30. New-code browser check: games selector lists Baseline, Ensemble, Linear, MLP, Phase3, Phase5, Rouse, Tree; Rouse row 'ATL 56%', spread '-', modal 56%, URL keeps predictor, no JS errors. Daily run_pre_game with new code: Available predictors [Baseline, Linear, Tree, MLP, Ensemble, Rouse], status success, 15 upcoming predictions each for Baseline/Linear/Tree/MLP/Ensemble. Dashboard lists Rouse once its predicted games finish (graded only). Running app must be restarted to load afef55e/e7575b8.
