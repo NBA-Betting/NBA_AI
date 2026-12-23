@@ -100,7 +100,8 @@ def load_live_record(season=None):
 
     Returns (games, predictions): games is {game_id: {date, home, away,
     home_score, away_score, closing_spread}}; predictions is
-    {predictor: {game_id: pred_spread}} (positive = home favored).
+    {predictor: {game_id: pred_spread}} (positive = home favored; None for a
+    predictor that publishes only a win probability).
     """
     query = f"""
         SELECT g.game_id, g.date_time_utc, g.home_team, g.away_team,
@@ -122,9 +123,11 @@ def load_live_record(season=None):
         if spread is None:
             home_pts = prediction_set.get("pred_home_score")
             away_pts = prediction_set.get("pred_away_score")
-            if home_pts is None or away_pts is None:
-                continue
-            spread = home_pts - away_pts
+            if home_pts is not None and away_pts is not None:
+                spread = home_pts - away_pts
+        # Probability-only predictors keep a None spread; skip empty sets
+        if spread is None and prediction_set.get("pred_home_win_pct") is None:
+            continue
         game = games.setdefault(
             gid,
             {
@@ -214,7 +217,8 @@ def grade_games(games, spreads, predictor=None):
         g = games[gid]
         spread = spreads[gid]
         margin = g["home_score"] - g["away_score"]
-        result = ats_result(spread, g["closing_spread"], margin)
+        has_spread = spread is not None
+        result = ats_result(spread, g["closing_spread"], margin) if has_spread else None
         margin_vs_line = margin + g["closing_spread"]
         graded.append(
             {
@@ -223,11 +227,11 @@ def grade_games(games, spreads, predictor=None):
                 "home": g["home"],
                 "away": g["away"],
                 "actual_margin": margin,
-                "pred_spread": round(spread, 1),
+                "pred_spread": round(spread, 1) if has_spread else None,
                 "closing_spread": round(g["closing_spread"], 1),
                 "ats_result": result,
-                "home_covered": None if result == "P" else margin_vs_line > 0,
-                "abs_error": round(abs(spread - margin), 1),
+                "home_covered": None if result in (None, "P") else margin_vs_line > 0,
+                "abs_error": round(abs(spread - margin), 1) if has_spread else None,
                 "vegas_abs_error": abs(g["closing_spread"] + margin),
                 "win_prob": g.get("win_probs", {}).get(predictor),
                 "vegas_prob": g.get("vegas_prob"),
@@ -240,6 +244,11 @@ def grade_games(games, spreads, predictor=None):
 def summarize(graded):
     """Accuracy vs Vegas (spread MAE, win-prob Brier), plus the ATS record with
     its 95% range and ROI at -110, for graded games."""
+    total = len(graded)
+    # Games without a spread (probability-only predictors) only feed Brier
+    spread_games = [g for g in graded if g["abs_error"] is not None]
+    no_spread = total > 0 and not spread_games
+    graded_all, graded = graded, spread_games
     wins = sum(g["ats_result"] == "W" for g in graded)
     losses = sum(g["ats_result"] == "L" for g in graded)
     decided = wins + losses
@@ -251,12 +260,31 @@ def summarize(graded):
     mae = sum(g["abs_error"] for g in graded) / n if n else 0.0
     vegas_mae = sum(g["vegas_abs_error"] for g in graded) / n if n else 0.0
     # Brier on the games with both a model and a Vegas probability
-    probs = [g for g in graded if g["win_prob"] is not None and g["vegas_prob"] is not None]
+    probs = [g for g in graded_all if g["win_prob"] is not None and g["vegas_prob"] is not None]
 
     def brier(key):
         if not probs:
             return None
         return round(sum((g[key] - g["home_won"]) ** 2 for g in probs) / len(probs), 4)
+
+    if no_spread:
+        return {
+            "mae_vs_vegas": None,
+            "brier": brier("win_prob"),
+            "vegas_brier": brier("vegas_prob"),
+            "n_brier": len(probs),
+            "ats_range": None,
+            "n_games": total,
+            "ats_wins": None,
+            "ats_losses": None,
+            "ats_pushes": None,
+            "ats_pct": None,
+            "always_home_ats_pct": None,
+            "profit": None,
+            "roi": None,
+            "mae": None,
+            "vegas_mae": None,
+        }
 
     return {
         "mae_vs_vegas": round(mae - vegas_mae, 2),
@@ -269,6 +297,7 @@ def summarize(graded):
             if decided
             else 0.0
         ),
+        # Spread-graded games, so the ATS counts add up to it
         "n_games": n,
         "ats_wins": wins,
         "ats_losses": losses,
@@ -292,6 +321,8 @@ MIN_COMPARISON_COVERAGE = 0.5
 def compare_predictors(games, predictions):
     """
     Score predictors on the games they all predicted, best MAE first.
+    Probability-only predictors (no spreads) are scored on those games too
+    but don't narrow them, and are listed after the spread predictors.
 
     Returns (rows, n_common_games, excluded predictor names).
     """
@@ -301,7 +332,13 @@ def compare_predictors(games, predictions):
         for p, spreads in predictions.items()
         if len(spreads) >= MIN_COMPARISON_COVERAGE * most
     }
-    common = set.intersection(*(set(spreads) for spreads in included.values()))
+    def spread_ids(spreads):
+        return {g for g, s in spreads.items() if s is not None}
+
+    with_spread = [spread_ids(s) for s in included.values() if spread_ids(s)]
+    common = set.intersection(
+        *(with_spread or [set(s) for s in included.values()])
+    )
     rows = [
         {
             "predictor": p,
@@ -313,12 +350,14 @@ def compare_predictors(games, predictions):
         }
         for p, spreads in included.items()
     ]
-    rows.sort(key=lambda row: row["mae"])
+    rows.sort(key=lambda row: (row["mae"] is None, row["mae"] or 0))
     return rows, len(common), sorted(predictions.keys() - included.keys())
 
 
 def _cumulative_pl(graded):
     running, points = 0.0, []
+    if all(g["ats_result"] is None for g in graded):
+        return points
     for g in graded:
         running += (
             WIN_PAYOUT

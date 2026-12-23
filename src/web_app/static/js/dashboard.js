@@ -18,13 +18,20 @@ function recordNote(record, isBacktest) {
 let allGames = [];
 let gamesShown = GAMES_PAGE_SIZE;
 
+/** Fixed-point number, or "-" when missing (e.g. no spread). */
+function fixed(value, digits) {
+  return value === null || value === undefined ? "-" : value.toFixed(digits);
+}
+
 /** Formats a number with an explicit sign, e.g. +3.5 / -2.0. */
 function signed(value, digits = 1) {
+  if (value === null || value === undefined) return "-";
   return (value >= 0 ? "+" : "") + value.toFixed(digits);
 }
 
 /** Formats dollars with a sign, e.g. +$120 / -$45. */
 function dollars(value, digits = 0) {
+  if (value === null || value === undefined) return "-";
   return (value >= 0 ? "+$" : "-$") + Math.abs(value).toFixed(digits);
 }
 
@@ -97,7 +104,9 @@ function populateSummary(summary) {
   setText("maeGap", signed(summary.mae_vs_vegas, 2));
   setText(
     "maeDetail",
-    `points (model ${summary.mae.toFixed(2)}, Vegas ${summary.vegas_mae.toFixed(2)})`,
+    summary.mae === null
+      ? "n/a: this model publishes win probabilities only"
+      : `points (model ${fixed(summary.mae, 2)}, Vegas ${fixed(summary.vegas_mae, 2)})`,
   );
   if (summary.brier === null) {
     setText("brier", "—");
@@ -110,6 +119,13 @@ function populateSummary(summary) {
     );
   }
 
+  if (summary.ats_pct === null) {
+    setText("atsPct", "-");
+    setText("atsDetail", "n/a: no spread predictions");
+    setText("nGames", summary.n_games);
+    setText("nGamesDetail", "no spread, so no ATS results");
+    return;
+  }
   setText("atsPct", `${summary.ats_pct}% ± ${summary.ats_range}`);
   setText(
     "atsDetail",
@@ -126,7 +142,7 @@ function populateSummary(summary) {
 }
 
 function drawPLChart(plData) {
-  if (plData.length === 0) return;
+  if (plData.length === 0) return; // no spread predictions: nothing to plot
   new Chart(document.getElementById("plChart"), {
     type: "line",
     data: {
@@ -193,10 +209,10 @@ function renderComparison(comparison, record, selected) {
       }
       const cells = [
         [row.predictor, ""],
-        [row.mae.toFixed(2), "text-end"],
+        [fixed(row.mae, 2), "text-end"],
         [signed(row.mae_vs_vegas, 2), "text-end"],
         [row.brier === null ? "—" : row.brier.toFixed(3), "text-end"],
-        [`${row.ats_pct.toFixed(1)}%`, "text-end"],
+        [row.ats_pct === null ? "-" : `${row.ats_pct.toFixed(1)}%`, "text-end"],
       ];
       for (const [text, className] of cells) {
         const td = document.createElement("td");
@@ -222,10 +238,13 @@ function renderGamesTable() {
         [game.away, ""],
         [signed(game.actual_margin, 0), "text-center"],
         // Our spread in Vegas convention (negative = home favored)
-        [signed(-game.pred_spread), "text-center"],
+        [
+          game.pred_spread === null ? "-" : signed(-game.pred_spread),
+          "text-center",
+        ],
         [signed(game.closing_spread), "text-center"],
-        [game.ats_result, `text-center ${atsClass[game.ats_result]}`],
-        [game.abs_error.toFixed(1), "text-center"],
+        [game.ats_result ?? "-", `text-center ${atsClass[game.ats_result] || ""}`],
+        [fixed(game.abs_error, 1), "text-center"],
       ];
       const tr = document.createElement("tr");
       for (const [text, className] of cells) {
