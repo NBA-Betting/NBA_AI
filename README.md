@@ -157,6 +157,22 @@ To keep data current, run the pipeline manually whenever you want, or optionally
 0 10 * * * cd /path/to/NBA_AI && venv/bin/python -m src.pipeline.orchestrator --mode=full --season=Current >> logs/cron_daily.log 2>&1
 ```
 
+Each update also catches up games whose tip-off passed while no update ran: games still marked scheduled or in progress 4+ hours after tip-off get their real status from NBA (up to 40 per run), and then their scores, players and play-by-play are collected.
+
+**NBA requests fail (403 / `JSONDecodeError` / timeouts)?** NBA's bot filter rejects outdated browser identities. The `User-Agent` values in `config.yaml` (`nba_api` section) must be a current Firefox (150+). Check access with:
+
+```bash
+NBA_LIVE_TESTS=1 pytest tests/test_nba_api_access.py
+```
+
+### Tests
+
+```bash
+pytest -m "not slow and not integration"     # fast suite
+pip install playwright && python -m playwright install chromium  # once, for browser E2E
+pytest tests/test_game_results_browser_e2e.py # games list, game details, dashboard
+```
+
 ### Included Models
 
 The repository includes trained models for four predictors that work out of the box:
