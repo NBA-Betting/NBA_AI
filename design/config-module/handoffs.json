@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "chosen": "02-settings-rail.html",
+  "handoffs": {
+    "01-section-tabs.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-20T15:49:37.844Z",
+      "startedAt": "2026-12-20T15:49:40.165Z",
+      "implementedAt": "2026-12-20T19:15:41.122Z",
+      "feature": "odd/tasks/config-module.md",
+      "note": "Config controls run against the real background service; Edge verified scheduling, training, draft generation, and explicit publication."
+    },
+    "02-settings-rail.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-12-20T19:08:04.367Z",
+      "startedAt": "2026-12-20T19:17:31.874Z",
+      "implementedAt": "2026-12-20T19:21:57.098Z",
+      "feature": "odd/tasks/config-module.md",
+      "note": "Edge verified the real model controls, training activity, and private win chances before publication."
+    }
+  }
+}

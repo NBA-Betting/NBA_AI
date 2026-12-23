@@ -1,0 +1,77 @@
+{% macro status(stage, label) %}
+<p class="mb-2"><span id="config-{{ stage }}-spinner" class="config-spinner" aria-hidden="true" hidden></span>
+    <span id="config-{{ stage }}-state" role="status">{{ label }}</span></p>
+{% endmacro %}
+<section id="config-forecast-workflow" aria-labelledby="config-forecast-workflow-title">
+    <h2 id="config-forecast-workflow-title" class="h4">Forecast workflow</h2>
+    <ol class="config-stages">
+        <li class="config-stage card"><div class="card-body">
+            <h3 class="h5">Prepare data</h3>
+            <p>Check historical data for incomplete records and duplicates before training.</p>
+            <div class="config-grid mb-3">
+                <div>
+                    <label class="mb-2" for="config-cutoff">Training cutoff</label>
+                    <input id="config-cutoff" class="form-control config-date" type="date" value="2026-03-31" required>
+                </div>
+                <div>
+                    <label class="mb-2" for="config-validation-season">Validation season</label>
+                    <input id="config-validation-season" class="form-control" type="text" value="2025-2026"
+                        pattern="[0-9]{4}-[0-9]{4}" list="config-validation-options" aria-describedby="config-validation-help" required>
+                    <datalist id="config-validation-options"></datalist>
+                </div>
+            </div>
+            <p id="config-validation-help" class="small text-muted">Use the latest season with completed games before the cutoff to test the model on newer games. There must also be games in an earlier season to train it.</p>
+            {{ status('prepare', 'Waiting for readiness check.') }}
+            <button id="config-prepare" type="button" disabled class="btn btn-primary">Prepare data</button>
+            <div id="config-readiness" class="mt-2"></div>
+        </div></li>
+        <li class="config-stage card"><div class="card-body">
+            <h3 class="h5">Train and validate</h3>
+            <fieldset id="config-models" disabled>
+                <legend class="h6">Select one or more models</legend>
+                <label class="d-block mb-2"><input id="config-select-all" class="form-check-input" type="checkbox"> Select all standard models</label>
+                <div class="config-grid mb-3">
+                    {% for key, label, description in [
+                        ('baseline', 'Baseline', 'Team points-per-game formula. No training required.'),
+                        ('linear', 'Linear', 'Ridge regression using historical features.'),
+                        ('tree', 'Tree', 'Boosted decision trees.'),
+                        ('mlp', 'MLP', 'Multilayer neural network.'),
+                        ('rouse', 'Rouse Adapted (experimental)', 'Win probabilities only. Select explicitly; fixed training and evaluation seasons.')] %}
+                    <div class="config-model-card border rounded p-2">
+                        <label><input class="form-check-input" type="checkbox" name="models" value="{{ key }}"> <strong>{{ label }}</strong></label>
+                        <p class="small mb-1">{{ description }}</p>
+                        <details>
+                            <summary>Technical details</summary>
+                            <p id="config-model-{{ key }}" class="small mb-0">Loading model information…</p>
+                            <div id="config-settings-{{ key }}"></div>
+                        </details>
+                    </div>
+                    {% endfor %}
+                </div>
+            </fieldset>
+            {{ status('train', 'Waiting for data readiness.') }}
+            <button id="config-train" type="button" disabled class="btn btn-primary">Train selected models</button>
+            <section class="mt-3 p-3 border rounded bg-light" aria-labelledby="config-training-log-title">
+                <h4 id="config-training-log-title" class="h6">Training activity</h4>
+                <div id="config-training-log" role="status">No training activity yet.</div>
+            </section>
+            <details class="mt-3"><summary>Validation results and past runs</summary><div id="config-training-history"></div></details>
+        </div></li>
+        <li class="config-stage card"><div class="card-body">
+            <h3 class="h5">Predict and publish</h3>
+            <p>Generate a private draft before making predictions available in Games and Dashboard.</p>
+            <label for="config-predictor">Prediction model and version</label>
+            <select id="config-predictor" class="form-select mb-3" disabled><option value="">Select a model</option></select>
+            {{ status('predict', 'No draft selected.') }}
+            <div class="d-flex flex-wrap gap-2">
+                <button id="config-generate" type="button" disabled class="btn btn-primary">Generate predictions</button>
+                <button id="config-publish" type="button" disabled class="btn btn-outline-primary">Publish predictions</button>
+            </div>
+            <p id="config-draft-context" class="mt-2"></p>
+            <details open><summary>Prediction history and activity</summary><div id="config-prediction-history"></div></details>
+            <h4 class="h6 mt-3">Upcoming games and published predictions</h4>
+            <div id="config-upcoming">Loading upcoming games…</div>
+        </div></li>
+    </ol>
+    <p><a href="{{ url_for('forecast.forecast_page') }}">Open legacy Forecast</a></p>
+</section>

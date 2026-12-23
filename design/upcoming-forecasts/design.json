@@ -1,0 +1,28 @@
+{
+  "title": "Upcoming NBA forecasts",
+  "brief": "Show upcoming games, separate forecast results from model operations, and label unavailable predictions.",
+  "feature": "odd/tasks/upcoming-forecasts.md",
+  "artboards": [
+    {
+      "file": "01-upcoming-first.html",
+      "title": "Upcoming first",
+      "tradeoff": "Best for finding the next tipoff and reading its forecast.",
+      "width": 1200,
+      "height": 780
+    },
+    {
+      "file": "02-slate-comparison.html",
+      "title": "Slate comparison",
+      "tradeoff": "Faster across many matchups, less space for explanation.",
+      "width": 1200,
+      "height": 780
+    },
+    {
+      "file": "03-publish-workflow.html",
+      "title": "Publishing workflow",
+      "tradeoff": "Clearer for operators; matchups come after model readiness.",
+      "width": 1200,
+      "height": 780
+    }
+  ]
+}

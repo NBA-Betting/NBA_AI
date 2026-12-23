@@ -30,6 +30,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from src.phase5.config import NKEHConfig
 from src.phase5.model import NKEH, count_parameters
 from src.phase5.dataset import (
+    CACHE_DIR,
     SingleGameDataset,
     CareerSequenceDataset,
     load_archetypes,
@@ -37,6 +38,7 @@ from src.phase5.dataset import (
     load_profiles,
 )
 from src.phase5.losses import phase1_loss, phase2_loss
+from src.phase5.training_workspace import STAGING_HELP, job_workspace, require_file, require_l1_cache
 
 CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints" / "phase5"
 
@@ -57,6 +59,7 @@ def train_phase1(
     epochs: int = 50,
     device: str = "cuda",
     debug: bool = False,
+    output_dir: Path = CHECKPOINT_DIR,
 ):
     """Phase 1: Train on single games to learn hierarchy + decoder heads."""
     logging.info("=== Phase 1: Hierarchy Pre-Training ===")
@@ -212,7 +215,7 @@ def train_phase1(
                 optimizer,
                 epoch,
                 val_losses,
-                CHECKPOINT_DIR / "phase1_best.pt",
+                output_dir / "phase1_best.pt",
             )
         else:
             patience_counter += 1
@@ -235,6 +238,7 @@ def train_phase2(
     device: str = "cuda",
     debug: bool = False,
     checkpoint_path: Path | None = None,
+    output_dir: Path = CHECKPOINT_DIR,
 ):
     """Phase 2: Train on career sequences to learn Kalman dynamics."""
     logging.info("=== Phase 2: Sequential Kalman Training ===")
@@ -387,7 +391,7 @@ def train_phase2(
                 optimizer,
                 epoch,
                 val_losses,
-                CHECKPOINT_DIR / "phase2_best.pt",
+                output_dir / "phase2_best.pt",
             )
         else:
             patience_counter += 1
@@ -431,7 +435,7 @@ def save_checkpoint(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Train Phase 5 L1 NKE-H model")
+    parser = argparse.ArgumentParser(description="Train Phase 5 L1 NKE-H model", epilog=STAGING_HELP)
     parser.add_argument(
         "--phase",
         type=str,
@@ -445,6 +449,16 @@ def main():
     parser.add_argument("--debug", action="store_true", help="Quick test (few batches)")
     parser.add_argument("--log-level", type=str, default="INFO")
     args = parser.parse_args()
+    workspace = job_workspace(parser)
+    output_dir = workspace.checkpoints if workspace else CHECKPOINT_DIR
+    phase1_path = output_dir / "phase1_best.pt"
+    if workspace:
+        try:
+            if args.phase == "2":
+                require_file(phase1_path)
+            require_l1_cache(CACHE_DIR, archetypes=args.phase != "2")
+        except ValueError as exc:
+            parser.error(str(exc))
 
     logging.basicConfig(
         level=getattr(logging, args.log_level.upper()),
@@ -459,15 +473,18 @@ def main():
     cfg = NKEHConfig()
 
     if args.phase in ("1", "both"):
-        train_phase1(cfg, epochs=args.epochs1, device=device, debug=args.debug)
+        train_phase1(cfg, epochs=args.epochs1, device=device, debug=args.debug, output_dir=output_dir)
 
     if args.phase in ("2", "both"):
+        if workspace and not phase1_path.is_file():
+            parser.error(f"Missing required Phase5 input: {phase1_path}")
         train_phase2(
             cfg,
             epochs=args.epochs2,
             device=device,
             debug=args.debug,
-            checkpoint_path=CHECKPOINT_DIR / "phase1_best.pt",
+            checkpoint_path=phase1_path,
+            output_dir=output_dir,
         )
 
 

@@ -60,6 +60,8 @@ class Phase2Trainer:
         val_loader: DataLoader,
         test_loader: Optional[DataLoader] = None,
         pretrained_params: set[str] | None = None,
+        *,
+        output_dir: Path | None = None,
     ):
         self.model = model
         self.config = config
@@ -122,7 +124,9 @@ class Phase2Trainer:
 
         # Checkpointing
         self.checkpoint_dir = (
-            Path(config.training.checkpoint_dir) / config.training.experiment_name
+            output_dir
+            if output_dir is not None
+            else Path(config.training.checkpoint_dir) / config.training.experiment_name
         )
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 

@@ -2,56 +2,32 @@
   "model_type": "Tree",
   "version": "0.5",
   "model_files": [
-    "models/tree/home_model.json",
-    "models/tree/away_model.json"
+    "models\\tree\\home_model.json",
+    "models\\tree\\away_model.json"
   ],
   "train_seasons": [
-    "2000-2001",
-    "2001-2002",
-    "2002-2003",
-    "2003-2004",
-    "2004-2005",
-    "2005-2006",
-    "2006-2007",
-    "2007-2008",
-    "2008-2009",
-    "2009-2010",
-    "2010-2011",
-    "2011-2012",
-    "2012-2013",
-    "2013-2014",
-    "2014-2015",
-    "2015-2016",
-    "2016-2017",
-    "2017-2018",
-    "2018-2019",
-    "2019-2020",
-    "2020-2021",
-    "2021-2022",
-    "2022-2023",
-    "2023-2024",
-    "2024-2025"
+    "2026-2027"
   ],
   "val_season": [
     "2025-2026"
   ],
-  "cutoff_date": "2026-03-31",
+  "cutoff_date": "2026-12-31",
   "metrics": {
-    "home_mae": 9.806,
-    "away_mae": 9.386,
-    "avg_score_mae": 9.596,
-    "spread_mae": 11.437,
-    "win_accuracy": 0.6597,
-    "n_samples": 1105
+    "home_mae": 10.094,
+    "away_mae": 9.782,
+    "avg_score_mae": 9.938,
+    "spread_mae": 12.155,
+    "win_accuracy": 0.6419,
+    "n_samples": 1321
   },
   "hyperparameters": {
-    "max_depth": 4,
-    "learning_rate": 0.012112213843171864,
-    "n_estimators": 350,
-    "subsample": 0.6187309110943672,
-    "colsample_bytree": 0.7169092490733976,
-    "reg_lambda": 0.2663731869039303,
-    "gamma": 0.9355268601577965,
+    "max_depth": 3,
+    "learning_rate": 0.04274033624279201,
+    "n_estimators": 450,
+    "subsample": 0.6508792639498191,
+    "colsample_bytree": 0.7397849213257216,
+    "reg_lambda": 2.1639298435534524,
+    "gamma": 0.2596115757021939,
     "objective": "reg:squarederror",
     "random_state": 42,
     "early_stopping_rounds": 20,
@@ -103,5 +79,5 @@
     "Rest_Days_Diff",
     "Game_Freq_Diff"
   ],
-  "created_at": "2026-04-02T15:04:35.038688"
+  "created_at": "2026-12-19T23:14:32.135401"
 }

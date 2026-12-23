@@ -19,7 +19,7 @@ class TestDeterminePredictorClass:
 
     def test_valid_predictor_names(self):
         """All registered predictors should be found."""
-        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble"}
+        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble", "Rouse"}
         assert VALID_PREDICTORS == expected
 
     def test_none_returns_default(self):
@@ -81,7 +81,7 @@ class TestPredictorMap:
 
     def test_all_predictors_registered(self):
         """All expected predictors should be in the map."""
-        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble"}
+        expected = {"Baseline", "Linear", "Tree", "MLP", "Phase5", "Phase3", "Ensemble", "Rouse"}
         assert VALID_PREDICTORS == expected
 
     def test_predictors_are_classes(self):

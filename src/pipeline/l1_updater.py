@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -64,6 +65,8 @@ class L1IncrementalUpdater:
         db_path: str | Path = DB_PATH,
         vectors_dir: str | Path = L1_VECTORS_DIR,
         device: str | None = None,
+        *,
+        cache_dir: Path | None = None,
     ):
         self.db_path = Path(db_path)
         self.vectors_dir = Path(vectors_dir)
@@ -72,9 +75,19 @@ class L1IncrementalUpdater:
             device or ("cuda" if torch.cuda.is_available() else "cpu")
         )
 
-        self.metadata = load_metadata()
+        # Forecast couples these read-only inputs to its selected L1
+        # checkpoint, while directing all vector writes to scratch.
+        if cache_dir is None:
+            self.metadata = load_metadata()
+        else:
+            with (cache_dir / "metadata.json").open(encoding="utf-8") as metadata:
+                self.metadata = json.load(metadata)
         self.normalizer = Normalizer(self.metadata)
-        self._profiles_data = load_profiles()
+        if cache_dir is None:
+            self._profiles_data = load_profiles()
+        else:
+            with np.load(cache_dir / "profiles.npz") as profiles:
+                self._profiles_data = dict(profiles)
         self._profile_idx = {
             int(pid): i for i, pid in enumerate(self._profiles_data["person_ids"])
         }

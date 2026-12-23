@@ -11,6 +11,22 @@ Usage:
 
     # Resume from checkpoint:
     python scripts/train_phase2.py --config configs/transformer/phase3.yaml --resume best.pt
+
+    # Stage a new Phase 3 run (paths are supplied by the trusted local caller):
+    python scripts/train_phase2.py --config configs/transformer/phase3.yaml --epochs 5 --output-dir staging/job-id/model --cache-dir staging/job-id/cache
+
+Forecast must pass both directories inside a fresh server-owned job directory.
+Never forward browser-supplied paths or config/checkpoint arguments to this CLI.
+
+For manual activation, keep best.pt, the adjacent config.yaml, and the matching
+cache together. The YAML and checkpoint's embedded config record the resolved
+model/data settings, seasons, and cache path. The predictor takes its cache
+path separately: point it at the matching cache, not an unrelated live cache.
+In particular, preserve the player-ID-to-embedding indices in
+player_mapping.json, the team mapping, and the matching feature, season-index,
+GameStates, and player-experience files. Do not regenerate or swap the mapping
+independently of the trained weights. The full checkpoint preserves EMA
+weights when enabled; the predictor uses them for inference.
 """
 
 import argparse
@@ -265,10 +281,21 @@ def load_pretrained_weights(model: Phase2Model, weights_path: str) -> set[str]:
     return loaded
 
 
+def positive_epochs(value: str) -> int:
+    try:
+        epochs = int(value)
+    except ValueError:
+        epochs = 0
+    if epochs < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return epochs
+
+
 def main():
     parser = argparse.ArgumentParser(description="Train Phase 2 NBA Transformer")
 
-    parser.add_argument("--config", type=str, default=None, help="Path to YAML config")
+    # Keep the former unique abbreviation after adding --cache-dir.
+    parser.add_argument("--config", "--c", type=str, default=None, help="Path to YAML config")
     parser.add_argument("--quick-test", action="store_true", help="Quick smoke test")
     parser.add_argument(
         "--resume", type=str, default=None, help="Checkpoint filename to resume from"
@@ -279,7 +306,8 @@ def main():
         default=None,
         help="Path to pre-trained transferable_weights.pt",
     )
-    parser.add_argument("--experiment-name", type=str, default=None)
+    # Keep the former unique abbreviation after adding --epochs.
+    parser.add_argument("--experiment-name", "--e", type=str, default=None)
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument(
         "--log-level",
@@ -288,6 +316,17 @@ def main():
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
     )
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument(
+        "--epochs", type=positive_epochs, help="Override the maximum number of epochs"
+    )
+    parser.add_argument(
+        "--output-dir", type=Path,
+        help="Write checkpoints and config.yaml directly here instead of the configured experiment directory",
+    )
+    parser.add_argument(
+        "--cache-dir", type=Path,
+        help="Load or build the training cache and projected rosters here instead of the configured cache",
+    )
 
     args = parser.parse_args()
     setup_logging(args.log_level)
@@ -322,6 +361,10 @@ def main():
         config.training.device = args.device
     if args.seed is not None:
         config.training.seed = args.seed
+    if args.epochs is not None:
+        config.training.max_epochs = args.epochs
+    if args.cache_dir is not None:
+        config.data.cache_dir = str(args.cache_dir)
 
     if not torch.cuda.is_available() or config.training.device == "cpu":
         logger.warning(
@@ -359,6 +402,7 @@ def main():
         val_loader=val_loader,
         test_loader=test_loader,
         pretrained_params=pretrained_params if pretrained_path else None,
+        output_dir=args.output_dir,
     )
 
     # Resume if specified

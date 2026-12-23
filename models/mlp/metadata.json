@@ -1,52 +1,28 @@
 {
   "model_type": "MLP",
   "version": "0.5",
-  "model_file": "models/mlp/model.pth",
+  "model_file": "models\\mlp\\model.pth",
   "train_seasons": [
-    "2000-2001",
-    "2001-2002",
-    "2002-2003",
-    "2003-2004",
-    "2004-2005",
-    "2005-2006",
-    "2006-2007",
-    "2007-2008",
-    "2008-2009",
-    "2009-2010",
-    "2010-2011",
-    "2011-2012",
-    "2012-2013",
-    "2013-2014",
-    "2014-2015",
-    "2015-2016",
-    "2016-2017",
-    "2017-2018",
-    "2018-2019",
-    "2019-2020",
-    "2020-2021",
-    "2021-2022",
-    "2022-2023",
-    "2023-2024",
-    "2024-2025"
+    "2026-2027"
   ],
   "val_season": [
     "2025-2026"
   ],
-  "cutoff_date": "2026-03-31",
+  "cutoff_date": "2026-12-31",
   "metrics": {
-    "home_mae": 9.767,
-    "away_mae": 9.304,
-    "avg_score_mae": 9.535,
-    "spread_mae": 11.356,
-    "win_accuracy": 0.6751,
-    "n_samples": 1105
+    "home_mae": 10.477,
+    "away_mae": 10.31,
+    "avg_score_mae": 10.393,
+    "spread_mae": 12.92,
+    "win_accuracy": 0.5859,
+    "n_samples": 1321
   },
   "hyperparameters": {
     "hidden_sizes": "[256, 128, 64]",
     "dropout": 0.2,
     "learning_rate": 0.001,
     "batch_size": 64,
-    "epochs_trained": 14,
+    "epochs_trained": 1,
     "max_epochs": 200,
     "patience": 25,
     "loss": "HuberLoss(delta=1.0)",
@@ -98,5 +74,5 @@
     "Rest_Days_Diff",
     "Game_Freq_Diff"
   ],
-  "created_at": "2026-04-02T15:05:13.888987"
+  "created_at": "2026-12-19T23:14:33.559930"
 }

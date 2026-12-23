@@ -19,11 +19,14 @@ import importlib.util
 import logging
 import sys
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.config import config
 from src.database import DB_PATH, get_db
+from src.forecast_runtime.inference import FORECAST_DAYS
+from src.forecast_runtime.upcoming import PREDICTION_RUN_KEY
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 from src.logging_config import setup_logging
@@ -40,9 +43,14 @@ logger = logging.getLogger(__name__)
 class PipelineOrchestrator:
     """Coordinates post-game and pre-game pipeline stages."""
 
-    def __init__(self, season: str = "Current", db_path: str | None = None):
+    def __init__(self, season: str = "Current", db_path: str | None = None, *,
+                 selected_predictors: frozenset[str] = frozenset(), forecast_days: int = 1,
+                 forecast_run_ids: dict[str, str] | None = None):
         self.db_path = db_path or DB_PATH
         self.season = season
+        self._forecast_days = forecast_days
+        self._forecast_run_ids = dict(forecast_run_ids or {})
+        self._selected_predictors = selected_predictors
         self._resolved_season: str | None = None
 
     @property
@@ -153,13 +161,13 @@ class PipelineOrchestrator:
 
     def run_pre_game(self, dry_run: bool = False) -> dict:
         """
-        Pre-game pipeline: refresh live data, generate predictions for today's games.
+        Pre-game pipeline: refresh live data and predict games in the configured Eastern date window.
 
         Stages:
           1. Refresh injury reports
           2. Refresh betting lines
-          3. Find today's upcoming games
-          4. Run Phase5 predictor and save predictions
+          3. Find upcoming games in the configured window
+          4. Run predictors and save predictions
 
         Args:
             dry_run: If True, report what would happen without making changes.
@@ -167,13 +175,17 @@ class PipelineOrchestrator:
         Returns:
             Summary dict with stages, timing, counts, errors.
         """
+        return self._run_pre_game(dry_run, data_only=False)
+
+    def _run_pre_game(self, dry_run: bool, *, data_only: bool) -> dict:
         from src.pipeline.monitoring import PipelineMonitor
 
+        mode = "refresh_live_data" if data_only else "pre_game"
         monitor = PipelineMonitor(db_path=self.db_path)
-        run_id = monitor.start_run("pre_game", self.resolved_season)
+        run_id = monitor.start_run(mode, self.resolved_season)
 
         summary = {
-            "mode": "pre_game",
+            "mode": mode,
             "season": self.resolved_season,
             "dry_run": dry_run,
             "stages": {},
@@ -202,34 +214,38 @@ class PipelineOrchestrator:
         if stage_result.get("error"):
             summary["errors"].append(f"refresh_betting: {stage_result['error']}")
 
-        # Stage 3: Find today's games
-        stage_result = self._run_stage(
-            "find_games",
-            lambda: self._stage_find_todays_games(),
-        )
-        summary["stages"]["find_games"] = stage_result
-        if stage_result.get("error"):
-            summary["errors"].append(f"find_games: {stage_result['error']}")
-
-        game_ids = stage_result.get("game_ids", [])
-
-        if not game_ids:
-            summary["warnings"].append("No upcoming games found for today")
-            logger.info("No upcoming games found for today — skipping prediction stage")
-        else:
-            # Stage 4: Generate predictions
+        game_ids = []
+        if not data_only:
+            # Stage 3: Find upcoming games
             stage_result = self._run_stage(
-                "predictions",
-                lambda: self._stage_generate_predictions(game_ids, dry_run),
+                "find_games",
+                lambda: self._stage_find_todays_games(),
             )
-            summary["stages"]["predictions"] = stage_result
-            summary["predictions_generated"] = stage_result.get(
-                "predictions_generated", 0
-            )
+            summary["stages"]["find_games"] = stage_result
             if stage_result.get("error"):
-                summary["errors"].append(f"predictions: {stage_result['error']}")
-            if stage_result.get("warning"):
-                summary["warnings"].append(f"predictions: {stage_result['warning']}")
+                summary["errors"].append(f"find_games: {stage_result['error']}")
+
+            game_ids = stage_result.get("game_ids", [])
+
+            if not game_ids:
+                window = "today" if self._forecast_days == 1 else f"the next {self._forecast_days} Eastern calendar dates"
+                warning = f"No upcoming games found for {window}"
+                summary["warnings"].append(warning)
+                logger.info("%s — skipping prediction stage", warning)
+            else:
+                # Stage 4: Generate predictions
+                stage_result = self._run_stage(
+                    "predictions",
+                    lambda: self._stage_generate_predictions(game_ids, dry_run),
+                )
+                summary["stages"]["predictions"] = stage_result
+                summary["predictions_generated"] = stage_result.get(
+                    "predictions_generated", 0
+                )
+                if stage_result.get("error"):
+                    summary["errors"].append(f"predictions: {stage_result['error']}")
+                if stage_result.get("warning"):
+                    summary["warnings"].append(f"predictions: {stage_result['warning']}")
 
         summary["total_time"] = round(time.time() - t_start, 1)
 
@@ -257,6 +273,17 @@ class PipelineOrchestrator:
     # ------------------------------------------------------------------
     # Full Mode
     # ------------------------------------------------------------------
+
+    def run_data_update(self) -> dict:
+        """Run the full pipeline's data stages, without generating predictions."""
+        post = self.run_post_game()
+        live = self._run_pre_game(False, data_only=True)
+        return {
+            "post_game": post,
+            "live_data": live,
+            "errors": post["errors"] + live["errors"],
+            "warnings": post["warnings"] + live["warnings"],
+        }
 
     def run_full(self, dry_run: bool = False) -> dict:
         """Run post-game then pre-game sequentially."""
@@ -377,7 +404,7 @@ class PipelineOrchestrator:
         return {"status": "ok"}
 
     def _stage_find_todays_games(self) -> dict:
-        """Stage: query the Games table for today's upcoming games (status=1).
+        """Stage: query upcoming games within the configured Eastern dates (status=1).
 
         Uses Eastern midnight boundaries, including daylight saving changes.
         Preseason games remain visible in the app but are not predicted.
@@ -388,7 +415,8 @@ class PipelineOrchestrator:
         midnight = datetime.strptime(today_str, "%Y-%m-%d")
         eastern = get_eastern_tz()
         utc_start = eastern.localize(midnight).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        utc_end = eastern.localize(midnight + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        end = eastern.localize(midnight + timedelta(days=self._forecast_days))
+        utc_end = end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         with get_db(self.db_path) as conn:
             cursor = conn.cursor()
@@ -402,15 +430,20 @@ class PipelineOrchestrator:
                 WHERE date_time_utc >= ? AND date_time_utc < ?
                 AND status = 1
                 AND season = ? AND season_type IN ('Regular Season', 'Post Season')
-                AND status_text != 'PPD' AND date_time_utc > ?
+                AND (status_text != 'PPD' OR (? AND status_text IS NULL))
+                AND date_time_utc > ?
                 ORDER BY date_time_utc
                 """,
-                (utc_start, utc_end, self.resolved_season,
+                (utc_start, utc_end, self.resolved_season, self._forecast_days == FORECAST_DAYS,
                  get_utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")),
             )
             game_ids = [row[0] for row in cursor.fetchall()]
 
-        logger.info(f"Found {len(game_ids)} upcoming games for {today_str}")
+        if self._forecast_days == 1:
+            logger.info("Found %s upcoming games for %s", len(game_ids), today_str)
+        else:
+            logger.info("Found %s upcoming games across %s Eastern dates starting %s",
+                        len(game_ids), self._forecast_days, today_str)
         return {"status": "ok", "game_ids": game_ids, "date": today_str}
 
     def _stage_generate_predictions(self, game_ids: list[str], dry_run: bool) -> dict:
@@ -431,6 +464,9 @@ class PipelineOrchestrator:
             save_predictions,
         )
 
+        forecast_job = self._forecast_days == FORECAST_DAYS
+        cutoff = get_utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+
         # Refresh only forecasts for games that have not started. Schedule
         # status can lag tipoff, so check the start time as well as status.
         if game_ids:
@@ -442,41 +478,56 @@ class PipelineOrchestrator:
                     WHERE game_id IN ({placeholders}) AND status = 1
                     AND date_time_utc > ?
                     AND season = ? AND season_type IN ('Regular Season', 'Post Season')
-                    AND status_text != 'PPD'
+                    AND (status_text != 'PPD' OR (? AND status_text IS NULL))
                     """,
-                    [*game_ids, get_utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"), self.resolved_season],
+                    [*game_ids, cutoff, self.resolved_season, forecast_job],
                 )]
         if not game_ids:
             return {"status": "skipped", "predictions_generated": 0, "game_ids": []}
 
-        from src.database_updater.database_update_manager import update_pre_game_data
+        if forecast_job:
+            from src.forecast_runtime.provisional import (
+                LEGACY_PREDICTORS, prepare_feature_sets, provisional_feature_inputs,
+            )
+        else:
+            from src.database_updater.database_update_manager import update_pre_game_data
 
-        update_pre_game_data(self.resolved_season, self.db_path)
+            update_pre_game_data(self.resolved_season, self.db_path)
 
-        # Determine which predictors are available based on model files
-        predictors_to_run = ["Baseline"]  # Always available (formula-based)
+        # Published-model jobs run only the predictors from verified bundles.
+        published_only = bool(self._forecast_run_ids)
+        predictors_to_run = [] if published_only else ["Baseline"]
 
-        # Legacy ML models (need .joblib/.pth files)
-        if (PROJECT_ROOT / "models" / "linear" / "model.joblib").exists():
-            predictors_to_run.append("Linear")
-        if (PROJECT_ROOT / "models" / "tree" / "home_model.json").exists():
-            predictors_to_run.append("Tree")
-        # MLP, Phase5 and Phase3 need PyTorch, which is an optional install
-        has_torch = importlib.util.find_spec("torch") is not None
-        if not has_torch:
-            logger.info("PyTorch not installed: skipping MLP, Phase5 and Phase3")
-        if has_torch and (PROJECT_ROOT / "models" / "mlp" / "model.pth").exists():
-            predictors_to_run.append("MLP")
-
-        # Deep learning models (need checkpoints)
-        if has_torch and (PROJECT_ROOT / "models" / "phase5" / "l3l4.pt").exists():
-            predictors_to_run.append("Phase5")
-        if has_torch and (PROJECT_ROOT / "models" / "phase3" / "model.pt").exists():
-            predictors_to_run.append("Phase3")
+        has_torch = not published_only and importlib.util.find_spec("torch") is not None
+        if not published_only and not has_torch:
+            logger.info("PyTorch not installed: skipping %sMLP, Phase5 and Phase3",
+                        "unselected " if self._selected_predictors else "")
+        for name, folder, marker, needs_torch in (
+            ("Linear", "linear", "model.joblib", False),
+            ("Tree", "tree", "home_model.json", False),
+            ("MLP", "mlp", "model.pth", True),
+            ("Phase5", "phase5", "l3l4.pt", True),
+            ("Phase3", "phase3", "model.pt", True),
+        ):
+            # A selected predictor must be tried even if the corresponding
+            # default isn't installed. Loader errors surface in the job result.
+            if published_only:
+                available = name in self._forecast_run_ids
+            else:
+                available = name in self._selected_predictors or (
+                    (has_torch or not needs_torch) and (PROJECT_ROOT / "models" / folder / marker).exists()
+                )
+            if available:
+                predictors_to_run.append(name)
 
         # Ensemble (needs at least 2 component models to have predictions)
-        if len(predictors_to_run) >= 3:  # Baseline + at least 2 others
+        if not published_only and len(predictors_to_run) >= 3:  # Baseline + at least 2 others
             predictors_to_run.append("Ensemble")
+
+        # The experimental probability model is opt-in and never contributes
+        # toward the threshold that runs the existing ensemble.
+        if "Rouse" in (self._forecast_run_ids if published_only else self._selected_predictors):
+            predictors_to_run.append("Rouse")
 
         logger.info(f"Available predictors: {predictors_to_run}")
         total_preds = 0
@@ -486,15 +537,26 @@ class PipelineOrchestrator:
         # has 3 games this season) are warnings; any other missing game is
         # an error, as is producing no predictions at all
         skipped_msgs = []
+        forecast_features = None
 
         for predictor_name in predictors_to_run:
             try:
                 # Each pre-game run follows fresh injuries/betting; replace
                 # earlier forecasts, with Ensemble recomputed last.
                 skipped = {}
-                predictions = make_pre_game_predictions(
-                    game_ids, predictor_name, save=False, skipped=skipped
-                )
+                inputs = nullcontext()
+                if forecast_job and predictor_name in LEGACY_PREDICTORS:
+                    if forecast_features is None:
+                        forecast_features = prepare_feature_sets(game_ids, self.db_path, self.resolved_season, cutoff)
+                    inputs = provisional_feature_inputs(forecast_features)
+                source = {"db_path": self.db_path} if predictor_name == "Rouse" else {}
+                with inputs:
+                    predictions = make_pre_game_predictions(
+                        game_ids, predictor_name, save=False, skipped=skipped, **source
+                    )
+                run_id = self._forecast_run_ids.get(predictor_name)
+                if run_id and predictions:
+                    predictions = {gid: {**values, PREDICTION_RUN_KEY: run_id} for gid, values in predictions.items()}
                 save_predictions(predictions or {}, predictor_name, db_path=self.db_path)
                 n = len(predictions) if predictions else 0
                 total_preds += n

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "z65622m7",
+      "file": "02-settings-rail.html",
+      "selector": "body > main > div",
+      "excerpt": "Update Data Scheduled Forecast Scheduled updates Run automatic updates while NBA AI is running, even when your browser is closed. Active · Next update: Dec 21, 9:00 AM ET · Daily Edit schedule Update data Refresh the data used to make predictions. Ready · Last successful update: Dec 19, 9:00 AM ET U",
+      "comment": "el menu de opciones hacerlo con mejor diseño",
+      "createdAt": "2026-12-20T15:53:08.491Z",
+      "status": "resolved",
+      "sentAt": "2026-12-20T15:53:08.509Z",
+      "resolvedAt": "2026-12-20T15:54:51.133Z",
+      "resolution": "Redesigned the options menu with clear labels, short descriptions, a visible current section, and responsive keyboard-friendly links."
+    },
+    {
+      "id": "v9mjg5eb",
+      "file": "02-settings-rail.html",
+      "selector": "#scheduled > details > summary",
+      "excerpt": "Edit schedule",
+      "comment": "debe ser una configuracion que sea lo mas simple y facil de capturar, por detras depe diendo del sistema operativo generamos el proceso de scheduled",
+      "createdAt": "2026-12-20T15:54:00.615Z",
+      "status": "resolved",
+      "sentAt": "2026-12-20T15:54:00.628Z",
+      "resolvedAt": "2026-12-20T15:55:30.518Z",
+      "resolution": "Simplified schedule setup to native date, time, and repeat fields with clear Eastern Time labeling and an instant preview."
+    },
+    {
+      "id": "9hp9c1jh",
+      "file": "02-settings-rail.html",
+      "selector": "body > main",
+      "excerpt": "Design preview · Example data Config Update data, schedule refreshes, and prepare predictions. Config sections Update Data Refresh data now › Scheduled Plan automatic updates › Forecast Train and publish › Scheduled updates Run automatic updates while NBA AI is running, even when your browser is clo",
+      "comment": "debemos poner una especie de loading para cada etapa para saber como va avanzando",
+      "createdAt": "2026-12-20T15:55:12.375Z",
+      "status": "resolved",
+      "sentAt": "2026-12-20T15:55:12.392Z",
+      "resolvedAt": "2026-12-20T15:56:21.316Z",
+      "resolution": "Added a three-stage status display with an indeterminate loading indicator, readable status text, and reduced-motion support."
+    },
+    {
+      "id": "x5x8es2q",
+      "file": "02-settings-rail.html",
+      "selector": "#forecast",
+      "excerpt": "Forecast Step 2 of 3: Training selected models. Waiting for validation results. Prepare data Check that the training history is usable. ✓ Data ready Train and validate Train the selected models and check their results. Training selected models… Predict and publish Generate a draft and publish only a",
+      "comment": "en esta parte te pedi que mostremos y seleccionemos que modelo queremos utilizar junto con las configuraciones al respecto y que nos muestre un pequeño log de su avance",
+      "createdAt": "2026-12-20T15:59:00.382Z",
+      "status": "resolved",
+      "sentAt": "2026-12-20T15:59:00.401Z",
+      "resolvedAt": "2026-12-20T19:08:33.022Z",
+      "resolution": "Config now connects model-specific training settings to real jobs and displays a compact live activity log."
+    }
+  ]
+}

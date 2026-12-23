@@ -17,6 +17,16 @@ Usage:
     python scripts/train_legacy_models.py --models ridge xgboost   # Train specific
     python scripts/train_legacy_models.py --dry-run                # Just check data
     python scripts/train_legacy_models.py --cutoff-date 2026-03-31
+    python scripts/train_legacy_models.py --output-dir /tmp/legacy-run --epochs 2 --patience 1 --xgb-trials 1
+
+With --output-dir, artifacts are saved in its linear/, tree/, and mlp/
+subdirectories for the selected models; relative paths are resolved from the
+working directory. This does not activate the artifacts. If omitted, output
+still goes to the project's live models/ directory. MLP epochs (200), MLP
+patience (25), and XGBoost trials (50) default to the original positive budgets.
+Training and dry runs require eligible games in both partitions. An empty
+training, validation, or both partitions exit with code 24, 25, or 26,
+respectively.
 """
 
 import argparse
@@ -39,11 +49,20 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import config
 from src.database import get_db
+from src.forecast_runtime.training import (
+    LEGACY_EMPTY_BOTH_EXIT,
+    LEGACY_EMPTY_TRAINING_EXIT,
+    LEGACY_EMPTY_VALIDATION_EXIT,
+    LEGACY_SPLIT_ERRORS,
+)
 from src.model_training.models import MLPv2
 
 DB_PATH = config["database"]["path"]
 MODELS_DIR = PROJECT_ROOT / "models"
 MODEL_VERSION = "0.5"
+DEFAULT_MLP_EPOCHS = 200
+DEFAULT_MLP_PATIENCE = 25
+DEFAULT_XGB_TRIALS = 50
 
 # 43 feature names in canonical order
 FEATURE_NAMES = [
@@ -105,6 +124,12 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+class EmptySplitError(ValueError):
+    def __init__(self, exit_code: int):
+        super().__init__(LEGACY_SPLIT_ERRORS[exit_code])
+        self.exit_code = exit_code
+
+
 def load_data(cutoff_date: str, val_season: str = "2025-2026"):
     """
     Load features + final scores from the database.
@@ -138,6 +163,15 @@ def load_data(cutoff_date: str, val_season: str = "2025-2026"):
 
     log.info(f"  Loaded {len(df)} games in {time.time() - t0:.1f}s")
 
+    # Training holds out the validation season; both partitions need games.
+    is_val = df["season"] == val_season
+    if df.empty:
+        raise EmptySplitError(LEGACY_EMPTY_BOTH_EXIT)
+    if is_val.all():
+        raise EmptySplitError(LEGACY_EMPTY_TRAINING_EXIT)
+    if not is_val.any():
+        raise EmptySplitError(LEGACY_EMPTY_VALIDATION_EXIT)
+
     # Parse JSON feature_set into columns
     log.info("  Parsing feature JSON...")
     features_parsed = df["feature_set"].apply(json.loads)
@@ -152,8 +186,7 @@ def load_data(cutoff_date: str, val_season: str = "2025-2026"):
     # Targets
     y = df[["home_score", "away_score"]].values.astype(np.float64)
 
-    # Split: training = all seasons except val_season, validation = val_season
-    is_val = df["season"] == val_season
+    # Apply the split to features and scores.
     X_all = features_df.values.astype(np.float64)
 
     X_train_raw, y_train = X_all[~is_val], y[~is_val]
@@ -260,7 +293,7 @@ def train_ridge(X_train, y_train, X_val, y_val, meta):
 # ---------------------------------------------------------------------------
 
 
-def train_xgboost(X_train, y_train, X_val, y_val, meta, n_trials=50):
+def train_xgboost(X_train, y_train, X_val, y_val, meta, n_trials=DEFAULT_XGB_TRIALS):
     """Train XGBoost with Optuna hyperparameter tuning."""
     import optuna
     from sklearn.multioutput import MultiOutputRegressor
@@ -354,7 +387,10 @@ def train_xgboost(X_train, y_train, X_val, y_val, meta, n_trials=50):
 # ---------------------------------------------------------------------------
 
 
-def train_mlp(X_train, y_train, X_val, y_val, meta):
+def train_mlp(
+    X_train, y_train, X_val, y_val, meta, *,
+    epochs=DEFAULT_MLP_EPOCHS, patience=DEFAULT_MLP_PATIENCE,
+):
     """Train enhanced MLP with Huber loss, CosineAnnealingLR, early stopping."""
     log.info("=" * 60)
     log.info("TRAINING: MLP (PyTorch)")
@@ -363,8 +399,6 @@ def train_mlp(X_train, y_train, X_val, y_val, meta):
     hidden_sizes = [256, 128, 64]
     dropout = 0.2
     lr = 0.001
-    epochs = 200
-    patience = 25
     batch_size = 64
 
     log.info(f"  Architecture: {X_train.shape[1]} -> {hidden_sizes} -> 2")
@@ -485,12 +519,10 @@ def train_mlp(X_train, y_train, X_val, y_val, meta):
 MODEL_DIRS = {"ridge": "linear", "xgboost": "tree", "mlp": "mlp"}
 
 
-def save_model(model, model_name, metrics, hyperparams, meta):
-    """Save model, scaler and metadata.json into models/<type>/.
-
-    Overwrites the models the predictors load. Returns the model file paths.
-    """
-    model_dir = MODELS_DIR / MODEL_DIRS[model_name]
+def save_model(model, model_name, metrics, hyperparams, meta, *, output_dir=None):
+    """Save the model bundle under output_dir, or the live models directory."""
+    model_root = MODELS_DIR if output_dir is None else output_dir
+    model_dir = model_root / MODEL_DIRS[model_name]
     model_dir.mkdir(parents=True, exist_ok=True)
     scaler_data = {
         "feature_names": FEATURE_NAMES,
@@ -527,14 +559,17 @@ def save_model(model, model_name, metrics, hyperparams, meta):
         with open(model_dir / "scaler.json", "w") as f:
             json.dump(scaler_data, f, indent=2)
 
-    rel_paths = [str(p.relative_to(PROJECT_ROOT)) for p in filepaths]
+    metadata_paths = [
+        str(p.relative_to(PROJECT_ROOT) if p.is_relative_to(PROJECT_ROOT) else p)
+        for p in filepaths
+    ]
     metadata = {
         "model_type": {"ridge": "Linear", "xgboost": "Tree", "mlp": "MLP"}[model_name],
         "version": MODEL_VERSION,
         **(
-            {"model_files": rel_paths}
-            if len(rel_paths) > 1
-            else {"model_file": rel_paths[0]}
+            {"model_files": metadata_paths}
+            if len(metadata_paths) > 1
+            else {"model_file": metadata_paths[0]}
         ),
         "train_seasons": meta["train_seasons"],
         "val_season": meta["val_seasons"],
@@ -551,7 +586,7 @@ def save_model(model, model_name, metrics, hyperparams, meta):
     with open(model_dir / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
 
-    log.info(f"  Saved: {', '.join(rel_paths)} (+ metadata.json)")
+    log.info(f"  Saved: {', '.join(metadata_paths)} (+ metadata.json)")
     return filepaths
 
 
@@ -585,6 +620,16 @@ def print_comparison(results, meta):
 # ---------------------------------------------------------------------------
 
 
+def positive_int(value):
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Train legacy NBA prediction models (Ridge, XGBoost, MLP)"
@@ -608,9 +653,26 @@ def parse_args():
     )
     parser.add_argument(
         "--xgb-trials",
-        type=int,
-        default=50,
-        help="Number of Optuna trials for XGBoost (default: 50)",
+        type=positive_int,
+        default=DEFAULT_XGB_TRIALS,
+        help="Positive number of Optuna trials for XGBoost (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Artifact root (default: live project models/; relative paths use the working directory)",
+    )
+    parser.add_argument(
+        "--epochs",
+        type=positive_int,
+        default=DEFAULT_MLP_EPOCHS,
+        help="Positive maximum number of MLP epochs (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--patience",
+        type=positive_int,
+        default=DEFAULT_MLP_PATIENCE,
+        help="Positive MLP early-stopping patience in epochs (default: %(default)s)",
     )
     parser.add_argument(
         "--dry-run",
@@ -634,7 +696,11 @@ def main():
     print()
 
     # Load data
-    X_train, y_train, X_val, y_val, meta = load_data(args.cutoff_date, args.val_season)
+    try:
+        X_train, y_train, X_val, y_val, meta = load_data(args.cutoff_date, args.val_season)
+    except EmptySplitError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(exc.exit_code) from None
 
     if args.dry_run:
         print("\n[DRY RUN] Data loaded successfully. No training performed.")
@@ -663,6 +729,7 @@ def main():
         return
 
     # Train models
+    output_dir = args.output_dir.resolve() if args.output_dir is not None else None
     results = {}
 
     for model_name in args.models:
@@ -681,12 +748,13 @@ def main():
             )
         elif model_name == "mlp":
             model, metrics, hyperparams = train_mlp(
-                X_train, y_train, X_val, y_val, meta
+                X_train, y_train, X_val, y_val, meta,
+                epochs=args.epochs, patience=args.patience,
             )
 
         results[model_name] = metrics
 
-        save_model(model, model_name, metrics, hyperparams, meta)
+        save_model(model, model_name, metrics, hyperparams, meta, output_dir=output_dir)
 
     # Comparison table
     if results:

@@ -32,6 +32,10 @@ from src.phase5.l2_config import L2Config
 from src.phase5.l2_model import PlayerSynergyNetwork, count_parameters
 from src.phase5.l2_dataset import PairDataset, LineupDataset
 from src.phase5.l2_losses import l2_total_loss, lineup_loss
+from src.phase5.training_workspace import (
+    STAGING_HELP, TrainingWorkspace, job_workspace, read_only_sqlite, require_file,
+    require_npz,
+)
 
 CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints" / "phase5"
 L2_CACHE_DIR = PROJECT_ROOT / "data" / "l2_cache"
@@ -70,9 +74,16 @@ def get_effective_w_5man(cfg: L2Config, epoch: int) -> float:
 # ---------------------------------------------------------------------------
 
 
-def validate_data_available() -> None:
+def open_wowy(staged: bool):
+    if staged:
+        return read_only_sqlite(WOWY_DB_PATH, static_cache=True)
+    return sqlite3.connect(str(WOWY_DB_PATH))
+
+
+def validate_data_available(workspace: TrainingWorkspace | None = None) -> None:
     """Check that required data files exist, with clear error messages."""
     errors = []
+    vectors_dir = workspace.vectors if workspace else L1_VECTORS_DIR
 
     if not L2_CACHE_DIR.exists():
         errors.append(
@@ -80,9 +91,9 @@ def validate_data_available() -> None:
             f"  Build caches first (L1 vectors + WOWY extraction)."
         )
     else:
-        if not L1_VECTORS_DIR.exists() or not any(L1_VECTORS_DIR.glob("*.npz")):
+        if not vectors_dir.exists() or not any(vectors_dir.glob("*.npz")):
             errors.append(
-                f"No L1 vector files found in: {L1_VECTORS_DIR}\n"
+                f"No L1 vector files found in: {vectors_dir}\n"
                 f"  Run L1 inference to export player ability vectors."
             )
 
@@ -93,7 +104,7 @@ def validate_data_available() -> None:
             )
         else:
             # Check that tables have data
-            conn = sqlite3.connect(str(WOWY_DB_PATH))
+            conn = open_wowy(workspace is not None)
             pair_count = conn.execute("SELECT COUNT(*) FROM PairwiseWOWY").fetchone()[0]
             lineup_count = conn.execute("SELECT COUNT(*) FROM LineupStints").fetchone()[
                 0
@@ -118,7 +129,7 @@ def validate_data_available() -> None:
         sys.exit(1)
 
 
-def load_l1_vectors() -> dict[int, dict]:
+def load_l1_vectors(vectors_dir: Path = L1_VECTORS_DIR) -> dict[int, dict]:
     """
     Load all L1 ability vectors from npz files.
 
@@ -127,7 +138,7 @@ def load_l1_vectors() -> dict[int, dict]:
                       game_ids: (N,), archetype_weights: (10,)}}
     """
     vectors = {}
-    npz_files = sorted(L1_VECTORS_DIR.glob("*.npz"))
+    npz_files = sorted(vectors_dir.glob("*.npz"))
     logging.info(f"Loading L1 vectors from {len(npz_files)} files...")
 
     for path in npz_files:
@@ -165,6 +176,7 @@ def season_to_year(season: str) -> int:
 def load_pair_data(
     seasons: tuple[str, str] | None = None,
     val_season: str | None = None,
+    *, staged: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     """
     Load pairwise WOWY data from SQLite.
@@ -176,7 +188,7 @@ def load_pair_data(
     Returns:
         (train_pairs, val_pairs) — each a list of dicts
     """
-    conn = sqlite3.connect(str(WOWY_DB_PATH))
+    conn = open_wowy(staged)
     conn.row_factory = sqlite3.Row
 
     rows = conn.execute("""
@@ -236,6 +248,7 @@ def load_lineup_data(
     seasons: tuple[str, str] | None = None,
     val_season: str | None = None,
     min_possessions: float = 50.0,
+    *, staged: bool = False,
 ) -> tuple[list[dict], list[dict]]:
     """
     Load lineup stint data from SQLite.
@@ -243,7 +256,7 @@ def load_lineup_data(
     Returns:
         (train_lineups, val_lineups) — each a list of dicts
     """
-    conn = sqlite3.connect(str(WOWY_DB_PATH))
+    conn = open_wowy(staged)
     conn.row_factory = sqlite3.Row
 
     count = conn.execute("SELECT COUNT(*) FROM LineupStints").fetchone()[0]
@@ -608,22 +621,26 @@ def train(
     epochs: int = 30,
     device: str = "cuda",
     test_mode: bool = False,
+    workspace: TrainingWorkspace | None = None,
 ):
     """Full L2 training with curriculum."""
     logging.info("=== Phase 5 L2: Player Synergy Network Training ===")
 
     # --- Load data ---
-    l1_vectors = load_l1_vectors()
+    checkpoints = workspace.checkpoints if workspace else CHECKPOINT_DIR
+    l1_vectors = load_l1_vectors(workspace.vectors if workspace else L1_VECTORS_DIR)
     player_to_idx = build_player_to_idx(l1_vectors)
 
     train_pairs, val_pairs = load_pair_data(
         seasons=cfg.pretrain_seasons,
         val_season=cfg.val_season,
+        staged=workspace is not None,
     )
     train_lineups, val_lineups = load_lineup_data(
         seasons=cfg.pretrain_seasons,
         val_season=cfg.val_season,
         min_possessions=getattr(cfg, "lineup_min_possessions", 50),
+        staged=workspace is not None,
     )
 
     has_lineups = len(train_lineups) > 0
@@ -803,7 +820,7 @@ def train(
                 optimizer,
                 epoch,
                 val_metrics,
-                CHECKPOINT_DIR / "l2_best.pt",
+                checkpoints / "l2_best.pt",
                 player_to_idx,
             )
         else:
@@ -820,13 +837,13 @@ def train(
         optimizer,
         epoch,
         val_metrics,
-        CHECKPOINT_DIR / "l2_final.pt",
+        checkpoints / "l2_final.pt",
         player_to_idx,
     )
 
     logging.info("-" * 80)
     logging.info(f"Training complete. Best val loss: {best_val_loss:.4f}")
-    logging.info(f"Checkpoints: {CHECKPOINT_DIR / 'l2_best.pt'}")
+    logging.info(f"Checkpoints: {checkpoints / 'l2_best.pt'}")
 
     return model
 
@@ -909,7 +926,7 @@ def get_experiment_configs(epochs: int = 30) -> dict[str, L2Config]:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Train Phase 5 L2 Player Synergy Network"
+        description="Train Phase 5 L2 Player Synergy Network", epilog=STAGING_HELP
     )
     parser.add_argument(
         "--epochs", type=int, default=None, help="Override number of epochs"
@@ -935,6 +952,14 @@ def main():
         help="Run a specific experiment variant or 'compare_all' for full comparison",
     )
     args = parser.parse_args()
+    workspace = job_workspace(parser)
+    checkpoints = workspace.checkpoints if workspace else CHECKPOINT_DIR
+    if workspace:
+        try:
+            require_npz(workspace.vectors)
+            require_file(WOWY_DB_PATH)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     logging.basicConfig(
         level=getattr(logging, args.log_level.upper()),
@@ -947,7 +972,12 @@ def main():
         device = "cpu"
 
     # Validate data prerequisites
-    validate_data_available()
+    try:
+        validate_data_available(workspace)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        if not workspace:
+            raise
+        parser.error(f"Cannot read Phase5 WOWY input {WOWY_DB_PATH}: {exc}")
 
     if args.experiment == "compare_all":
         # Run all variants and print comparison
@@ -961,15 +991,15 @@ def main():
             logging.info(f"\n{'='*80}")
             logging.info(f"  EXPERIMENT: {name}")
             logging.info(f"{'='*80}")
-            model = train(cfg, epochs=epochs, device=device, test_mode=args.test)
+            train(cfg, epochs=epochs, device=device, test_mode=args.test, workspace=workspace)
 
             # Load best checkpoint and report metrics
-            ckpt_path = CHECKPOINT_DIR / "l2_best.pt"
+            ckpt_path = checkpoints / "l2_best.pt"
             if ckpt_path.exists():
                 ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
                 results[name] = ckpt.get("val_metrics", {})
                 # Save per-experiment checkpoint
-                exp_ckpt = CHECKPOINT_DIR / f"l2_{name}.pt"
+                exp_ckpt = checkpoints / f"l2_{name}.pt"
                 torch.save(ckpt, exp_ckpt)
                 logging.info(f"  Saved experiment checkpoint: {exp_ckpt}")
 
@@ -995,14 +1025,14 @@ def main():
         epochs = args.epochs if args.epochs is not None else cfg.epochs
         if args.test:
             epochs = min(epochs, 3)
-        train(cfg, epochs=epochs, device=device, test_mode=args.test)
+        train(cfg, epochs=epochs, device=device, test_mode=args.test, workspace=workspace)
     else:
         cfg = L2Config()
         epochs = args.epochs if args.epochs is not None else cfg.epochs
         if args.test:
             logging.info("TEST MODE: running with reduced batches per epoch")
             epochs = min(epochs, 3)
-        train(cfg, epochs=epochs, device=device, test_mode=args.test)
+        train(cfg, epochs=epochs, device=device, test_mode=args.test, workspace=workspace)
 
 
 if __name__ == "__main__":

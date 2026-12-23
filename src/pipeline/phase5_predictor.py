@@ -61,8 +61,19 @@ class Phase5Predictor(BasePredictor):
 
     def __init__(self, model_paths=None, historical: bool = False):
         """historical: predict past games as of their tip-off (backtests):
-        pre-game rosters from appearances, and no L1 vector update."""
+        pre-game rosters from appearances, and no L1 vector update.
+
+        model_paths may select a Forecast bundle_root with promoted checkpoints
+        and vectors_dir with a writable copy of the matching l1_vectors.
+        """
         super().__init__(model_paths)
+        bundle_root = model_paths.get("bundle_root") if isinstance(model_paths, dict) else None
+        self._bundle_root = Path(bundle_root) if bundle_root is not None else None
+        self._vectors_dir = None
+        if self._bundle_root is not None:
+            self._vectors_dir = Path(model_paths["vectors_dir"]).resolve()
+            if self._vectors_dir.is_relative_to(self._bundle_root.resolve()):
+                raise ValueError("Phase 5 runtime vectors must be outside the bundle")
         self.historical = historical
         self._models_loaded = False
         self._device = None
@@ -97,10 +108,15 @@ class Phase5Predictor(BasePredictor):
         l3_cfg = L3Config()
         l4_cfg = L4Config()
 
+        models_dir = self._bundle_root if self._bundle_root is not None else MODELS_DIR
         c_ckpt = torch.load(
-            str(MODELS_DIR / "l3l4.pt"), map_location=self._device, weights_only=False
+            str(models_dir / "l3l4.pt"), map_location=self._device, weights_only=False
         )
-        inference = c_ckpt.get("inference") or self._legacy_inference()
+        inference = c_ckpt.get("inference")
+        if not inference:
+            if self._bundle_root is not None:
+                raise ValueError("Selected Phase 5 checkpoint has no matching inference metadata")
+            inference = self._legacy_inference()
         norm = inference["normalization"]
         self._l3_mean = np.array(norm["l3_mean"], dtype=np.float32)
         self._l3_std = np.array(norm["l3_std"], dtype=np.float32)
@@ -113,7 +129,11 @@ class Phase5Predictor(BasePredictor):
         self._coach_to_idx = inference["coach_to_idx"]
         self._max_players = inference["max_roster"]
         with get_db(str(DB_PATH)) as conn:
-            self._l1_store = L1Store(load_game_dates(conn))
+            dates = load_game_dates(conn)
+            if self._bundle_root is None:
+                self._l1_store = L1Store(dates)
+            else:
+                self._l1_store = L1Store(dates, vectors_dir=self._vectors_dir)
         self._l2_cfg.n_players = max(
             self._l2_cfg.n_players, max(self._player_to_idx.values()) + 1
         )
@@ -129,7 +149,7 @@ class Phase5Predictor(BasePredictor):
             l2_state = c_ckpt["l2_state_dict"]
         else:
             l2_state = torch.load(
-                str(MODELS_DIR / "l2.pt"), map_location=self._device, weights_only=False
+                str(models_dir / "l2.pt"), map_location=self._device, weights_only=False
             )["model_state_dict"]
         self._l2_model.load_state_dict(l2_state, strict=False)
 
@@ -171,8 +191,13 @@ class Phase5Predictor(BasePredictor):
             if self._l1_updater is None:
                 from src.pipeline.l1_updater import L1IncrementalUpdater
 
+                selected_inputs = {} if self._bundle_root is None else {
+                    "checkpoint_path": self._bundle_root / "l1.pt",
+                    "vectors_dir": self._vectors_dir,
+                    "cache_dir": self._bundle_root,
+                }
                 self._l1_updater = L1IncrementalUpdater(
-                    db_path=str(DB_PATH), device="cpu"
+                    db_path=str(DB_PATH), device="cpu", **selected_inputs
                 )
             results = self._l1_updater.update_all_new()
             if results:
@@ -187,8 +212,8 @@ class Phase5Predictor(BasePredictor):
         """
         Generate pre-game predictions for the given games.
 
-        Automatically updates L1 vectors if new games have been played since
-        the last update, ensuring fresh player ability estimates.
+        Updates L1 vectors when new games are played. Forecast bundles update
+        a job-local copy with their own checkpoint and cache inputs.
 
         Returns {game_id: {
             pred_home_win_pct, pred_spread, pred_spread_sigma,

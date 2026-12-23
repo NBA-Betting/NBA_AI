@@ -19,12 +19,19 @@ Typically run via a entry point in the root directory of the project.
 """
 
 import logging
+import sqlite3
 import time
 from datetime import datetime, timedelta
 
 from flask import Flask, flash, jsonify, render_template, request
 
 from src.config import config
+from src.config_runtime.api import create_config_api
+from src.config_runtime.runtime import PRIVATE_OPERATIONS
+from src.forecast_jobs.api import _loopback, _origin, create_forecast_api
+from src.forecast_jobs.predictions import _validate as validate_prediction_params
+from src.forecast_runtime.app import create_forecast_runtime
+from src.forecast_runtime.upcoming import read_upcoming
 from src.games_api.api import api as api_blueprint
 from src.games_api.games import (
     get_game_counts_by_date,
@@ -32,6 +39,7 @@ from src.games_api.games import (
     get_games_for_date,
 )
 from src.web_app.dashboard import dashboard as dashboard_blueprint
+from src.web_app.forecast import forecast_bp
 from src.utils import validate_date_format
 from src.web_app.game_data_processor import get_user_datetime, process_game_data
 
@@ -40,12 +48,13 @@ DB_PATH = config["database"]["path"]
 WEB_APP_SECRET_KEY = config["web_app"]["secret_key"]
 
 
-def create_app(predictor):
+def create_app(predictor, *, forecast_runtime=None):
     """
     Initializes and configures the Flask application.
 
     Args:
         predictor (str): A predictor used for generating game predictions.
+        forecast_runtime: Optional isolated Forecast runtime. The factory does not start it.
 
     Returns:
         Flask: The configured Flask application instance.
@@ -61,6 +70,37 @@ def create_app(predictor):
 
     # Register the dashboard blueprint
     app.register_blueprint(dashboard_blueprint)
+
+    if forecast_runtime is None:
+        forecast_runtime = create_forecast_runtime()
+    app.extensions["forecast"] = forecast_runtime
+    app.register_blueprint(forecast_bp)
+    app.register_blueprint(create_forecast_api(forecast_runtime.service, private_operations=PRIVATE_OPERATIONS))
+    app.register_blueprint(create_config_api(getattr(forecast_runtime, 'config_runtime', None)))
+
+    @app.get("/api/forecast/catalog")
+    def forecast_catalog():
+        # Reuse the jobs API's WSGI peer and Host checks. A GET needs no Origin.
+        if (_origin(request.scheme, request.environ.get("HTTP_HOST", "")) is None
+                or not _loopback(request.remote_addr or "")):
+            return jsonify(error="unsafe_request"), 403
+        return jsonify(operations=forecast_runtime.catalog())
+
+    @app.get("/api/forecast/upcoming")
+    def forecast_upcoming():
+        if (_origin(request.scheme, request.environ.get("HTTP_HOST", "")) is None
+                or not _loopback(request.remote_addr or "")):
+            return jsonify(error="unsafe_request"), 403
+        try:
+            params = validate_prediction_params({"season": request.args.get("season", "Current")})
+        except ValueError:
+            return jsonify(error="invalid_season"), 400
+        try:
+            resolve = getattr(forecast_runtime, "selected_bundles", None)
+            selected = resolve() if resolve is not None else {}
+            return jsonify(read_upcoming(params.season, DB_PATH, selected))
+        except (OSError, ValueError, sqlite3.Error):
+            return jsonify(error="unavailable"), 503
 
     @app.route("/")
     def home():

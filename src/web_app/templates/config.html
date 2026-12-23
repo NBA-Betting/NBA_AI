@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}NBA AI - Config{% endblock %}
+{% block styles %}
+<link href="{{ url_for('static', filename='css/config.css') }}" rel="stylesheet">
+{% endblock %}
+{% block content %}
+<main id="config" class="container my-4"
+    data-section="{{ section }}"
+    data-state-url="{{ request.script_root }}/api/config/state"
+    data-actions-url="{{ request.script_root }}/api/config/actions"
+    data-results-url="{{ request.script_root }}/api/config/results/"
+    data-schedules-url="{{ request.script_root }}/api/config/schedules/"
+    data-upcoming-url="{{ request.script_root }}/api/forecast/upcoming?season=Current">
+    <h1>Config</h1>
+    <p class="text-muted">Update data, schedule refreshes, and prepare predictions.</p>
+    <div class="config-layout">
+        <nav class="nav config-menu p-2 rounded border bg-light" aria-label="Config sections">
+            {% set descriptions = {'update': 'Refresh data now', 'scheduled': 'Plan automatic updates', 'forecast': 'Train and publish'} %}
+            {% for key, label in sections %}
+            {% set href = url_for('forecast.config_page') if key == 'update' else url_for('forecast.config_page', section=key) %}
+            <div>
+                <a class="nav-link rounded{% if section == key %} active{% endif %}" href="{{ href }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}</a>
+                <small class="d-block px-3 pb-1 text-muted">{{ descriptions[key] }}</small>
+            </div>
+            {% endfor %}
+        </nav>
+        <div class="config-content">
+            <p id="config-status" role="status">Loading Config…</p>
+            <p id="config-error" class="text-danger" role="alert"></p>
+            <noscript><p>Enable JavaScript to use Config controls.</p></noscript>
+            {% if section == "forecast" %}
+            {% include "config/forecast_workflow.html" %}
+            {% elif section == "scheduled" %}
+            {% include "config/scheduled.html" %}
+            {% else %}
+            {% include "config/update.html" %}
+            {% endif %}
+        </div>
+    </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/config.js') }}" defer></script>
+{% endblock %}

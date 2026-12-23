@@ -63,6 +63,7 @@ default_predictor: "Tree"
 # models/*/metadata.json); results in the dashboard and scripts/backtest.py
 predictors:
   Baseline: {}  # Formula-based, no models required
+  Rouse: {}  # Experimental; forecast jobs supply a trained probability-only bundle
   Linear:
     model_paths:
       - "models/linear/model.joblib"
