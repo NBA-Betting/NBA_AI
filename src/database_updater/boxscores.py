@@ -39,6 +39,7 @@ from src.utils import StageLogger, log_execution_time
 DB_PATH = config["database"]["path"]
 # cdn.nba.com (live box score) needs the nba.com Referer these carry
 NBA_API_LIVE_HEADERS = config["nba_api"]["pbp_live_headers"]
+NBA_API_STATS_HEADERS = config["nba_api"]["pbp_stats_headers"]
 
 
 def convert_minutes_to_float(min_str):
@@ -282,7 +283,9 @@ def get_boxscore_with_fallback(
 
         # Use stats endpoint (standard for completed games)
         logging.debug(f"Fetching stats boxscore for {game_id}")
-        boxscore = BoxScoreTraditionalV3(game_id=game_id).get_dict()
+        boxscore = BoxScoreTraditionalV3(
+            game_id=game_id, headers=NBA_API_STATS_HEADERS
+        ).get_dict()
         return parse_boxscore_response(boxscore, game_id)
 
     except Exception as e:
@@ -296,7 +299,9 @@ def get_boxscore_with_fallback(
         logging.warning(f"Transient error for {game_id}, retrying in 3s: {e}")
         time.sleep(3)
         try:
-            boxscore = BoxScoreTraditionalV3(game_id=game_id).get_dict()
+            boxscore = BoxScoreTraditionalV3(
+                game_id=game_id, headers=NBA_API_STATS_HEADERS
+            ).get_dict()
             return parse_boxscore_response(boxscore, game_id)
         except Exception as retry_err:
             logging.error(f"Retry failed for {game_id}: {retry_err}")

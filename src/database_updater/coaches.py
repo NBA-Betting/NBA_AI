@@ -13,6 +13,7 @@ import time
 
 from nba_api.stats.endpoints import commonteamroster
 
+from src.config import config
 from src.database import get_db
 from src.utils import StageLogger
 
@@ -44,7 +45,10 @@ def update_coaches(season, db_path):
         time.sleep(REQUEST_PAUSE)  # before every call, failed ones included
         try:
             dfs = commonteamroster.CommonTeamRoster(
-                team_id=str(team_id), season=api_season, timeout=REQUEST_TIMEOUT
+                team_id=str(team_id),
+                season=api_season,
+                headers=config["nba_api"]["pbp_stats_headers"],
+                timeout=REQUEST_TIMEOUT,
             ).get_data_frames()
             stage_logger.log_api_call()
             failures = 0

@@ -299,6 +299,99 @@ def sync_live_game_status(db_path=DB_PATH):
         return 0
 
 
+def _fetch_game_status(game_id):
+    """Return (status, status_text) from the live boxscore endpoint, or None."""
+    from nba_api.live.nba.endpoints import boxscore
+
+    game = boxscore.BoxScore(game_id=game_id, headers=NBA_API_LIVE_HEADERS).get_dict()
+    game = game.get("game", {})
+    return game.get("gameStatus"), game.get("gameStatusText", "")
+
+
+def resolve_stale_game_status(
+    season,
+    db_path=DB_PATH,
+    margin_hours=4,
+    max_games=40,
+    pause_seconds=0.6,
+    fetch_status=None,
+):
+    """
+    Catch-up for games whose tip-off passed but whose status is still 1 or 2.
+
+    The schedule API lags and the live scoreboard only covers today, so games from
+    days the update did not run stay at status 1 and are never collected. This asks
+    the per-game live boxscore endpoint for their real status and writes it with the
+    never-decrease rule. Errors, unknown statuses and postponements leave the row alone.
+
+    Returns:
+    int: Number of games updated.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    import time
+
+    fetch_status = fetch_status or _fetch_game_status
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=margin_hours)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    with get_db(db_path) as conn:
+        stale = [
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT game_id FROM Games
+                WHERE season = ?
+                AND season_type IN ('Regular Season', 'Post Season')
+                AND status IN (1, 2)
+                AND date_time_utc < ?
+                ORDER BY date_time_utc DESC
+                """,
+                (season, cutoff),
+            )
+        ]
+    if not stale:
+        return 0
+
+    batch = stale[:max_games]
+    if len(stale) > len(batch):
+        logging.info(
+            f"Stale status catch-up: checking {len(batch)} of {len(stale)} games; "
+            f"{len(stale) - len(batch)} remain for the next run"
+        )
+
+    updates = []
+    for i, game_id in enumerate(batch):
+        if i and pause_seconds:
+            time.sleep(pause_seconds)
+        try:
+            result = fetch_status(game_id)
+            status, status_text = result
+            status = int(status)
+        except Exception as e:
+            logging.debug(f"Stale status check failed for {game_id}: {e}")
+            continue
+        if status in (2, 3) and (status_text or "").strip() != "PPD":
+            updates.append((status, status_text, game_id, status))
+
+    if not updates:
+        return 0
+
+    with get_db(db_path) as conn:
+        cursor = conn.cursor()
+        updated = 0
+        for u in updates:
+            cursor.execute(
+                "UPDATE Games SET status = ?, status_text = ? "
+                "WHERE game_id = ? AND status <= ?",
+                u,
+            )
+            updated += cursor.rowcount
+        conn.commit()
+    logging.info(f"Stale status catch-up: resolved {updated} games")
+    return updated
+
+
 @log_execution_time()
 def update_schedule(season="Current", db_path=DB_PATH, force=False):
     """

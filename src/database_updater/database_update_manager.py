@@ -47,7 +47,7 @@ from src.database_updater.prior_states import (
     determine_prior_states_needed,
     load_prior_states,
 )
-from src.database_updater.schedule import update_schedule
+from src.database_updater.schedule import resolve_stale_game_status, update_schedule
 from src.logging_config import setup_logging
 from src.predictions.features import create_feature_sets, save_feature_sets
 from src.predictions.prediction_manager import make_pre_game_predictions
@@ -170,6 +170,8 @@ def update_database(
     # (later steps work from what is already in the DB), then the failure is raised.
     steps = [
         ("schedule", lambda: update_schedule(season)),
+        # Games whose day was missed stay status=1; resolve before collection stages
+        ("stale_status", lambda: resolve_stale_game_status(season, db_path)),
         ("players", lambda: update_players(db_path)),
         # Phase5 inputs: current-season head coaches, missing player attributes
         ("coaches", lambda: update_coaches(season, db_path)),

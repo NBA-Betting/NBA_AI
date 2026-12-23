@@ -12,6 +12,7 @@ import time
 
 from nba_api.stats.endpoints import commonplayerinfo
 
+from src.config import config
 from src.database import get_db
 from src.utils import StageLogger
 
@@ -51,7 +52,9 @@ def update_player_attributes(db_path):
         time.sleep(REQUEST_PAUSE)  # before every call, failed ones included
         try:
             info = commonplayerinfo.CommonPlayerInfo(
-                player_id=person_id, timeout=REQUEST_TIMEOUT
+                player_id=person_id,
+                headers=config["nba_api"]["pbp_stats_headers"],
+                timeout=REQUEST_TIMEOUT,
             ).get_data_frames()[0]
             stage_logger.log_api_call()
             failures = 0

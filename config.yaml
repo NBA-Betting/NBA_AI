@@ -32,12 +32,16 @@ nba_api:
     Cache-Control: "max-age=0"
     Connection: "keep-alive"
     Host: "cdn.nba.com"
-    # cdn.nba.com answers 403 without an nba.com Referer (since May 2026)
+    # NBA's bot filter (Akamai) 403s cdn.nba.com without an nba.com Referer
+    # and for outdated browser User-Agents; stats.nba.com just hangs. Keep
+    # every User-Agent below a current Firefox (>=150, nba_api PR #716) and
+    # bump it when requests start failing (tests/test_nba_api_access.py).
     Referer: "https://www.nba.com/"
-    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36"
+    Origin: "https://www.nba.com"
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0"
   pbp_stats_headers:
     Host: "stats.nba.com"
-    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:72.0) Gecko/20100101 Firefox/72.0"
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0"
     Accept: "application/json, text/plain, */*"
     Accept-Language: "en-US,en;q=0.5"
     Accept-Encoding: "gzip, deflate, br"
@@ -49,8 +53,9 @@ nba_api:
     Cache-Control: "no-cache"
 
   schedule_headers:
-    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3"
-    Referer: "https://stats.nba.com/schedule/"
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0"
+    Referer: "https://www.nba.com/"
+    Origin: "https://www.nba.com"
     Accept: "application/json"
     Accept-Language: "en-US,en;q=0.9"
     Cache-Control: "no-cache"
