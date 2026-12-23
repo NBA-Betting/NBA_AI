@@ -57,6 +57,7 @@ LIVE_GAMES_SQL = f"""
     JOIN Betting b ON g.game_id = b.game_id
     JOIN GameStates gs ON g.game_id = gs.game_id AND gs.is_final_state = 1
     WHERE g.status = 3
+      AND g.season_type IN ('Regular Season', 'Post Season')
       AND g.date_time_utc >= ?
       AND p.prediction_datetime
           < replace(replace(g.date_time_utc, 'T', ' '), 'Z', '')

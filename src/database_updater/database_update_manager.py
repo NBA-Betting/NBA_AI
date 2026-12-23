@@ -63,6 +63,11 @@ BLOCKING_STALE_DAYS = 3
 # the previous night's latest tips.
 SETTLE_HOURS = 8
 
+# Season types whose PBP + GameStates are collected. 'NBA Cup Final' is display
+# only (score, players, play-by-play in the games list/modal): it has no
+# boxscores and must never feed features, priors, training or the dashboard.
+DISPLAY_SEASON_TYPES = "('Regular Season', 'Post Season', 'NBA Cup Final')"
+
 
 def _validate_pbp(game_ids, db_path=DB_PATH, suppress_no_final_state=False):
     """
@@ -562,10 +567,10 @@ def get_games_needing_pbp_update(season, db_path):
     with get_db(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(
-            """
+            f"""
             SELECT game_id FROM Games
             WHERE season = ?
-            AND season_type IN ('Regular Season', 'Post Season')
+            AND season_type IN {DISPLAY_SEASON_TYPES}
             AND (
                 -- In-progress games (refetch every 5 minutes)
                 (status = 2
@@ -1164,11 +1169,11 @@ def get_games_needing_game_state_update(season, db_path=DB_PATH):
     with get_db(db_path) as db_connection:
         cursor = db_connection.cursor()
         cursor.execute(
-            """
+            f"""
             SELECT game_id 
             FROM Games 
             WHERE season = ?
-              AND season_type IN ('Regular Season', 'Post Season') 
+              AND season_type IN {DISPLAY_SEASON_TYPES}
               AND status IN (2, 3)  -- In Progress or Final
               AND EXISTS (SELECT 1 FROM PbP_Logs WHERE PbP_Logs.game_id = Games.game_id)
               AND (

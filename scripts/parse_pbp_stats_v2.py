@@ -166,6 +166,7 @@ def get_game_ids_for_season(conn, season: str) -> list[str]:
         JOIN PbP_Logs p ON g.game_id = p.game_id
         WHERE g.season = ?
         AND g.status = 3
+        AND g.season_type IN ('Regular Season', 'Post Season')
         ORDER BY g.game_id
         """,
         (season,),
@@ -182,6 +183,7 @@ def get_all_game_ids(conn) -> list[str]:
         SELECT DISTINCT p.game_id FROM PbP_Logs p
         JOIN Games g ON g.game_id = p.game_id
         WHERE g.game_data_finalized = 1 AND g.boxscore_data_finalized = 1
+        AND g.season_type IN ('Regular Season', 'Post Season')
         ORDER BY p.game_id
         """
     )
