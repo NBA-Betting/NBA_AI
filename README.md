@@ -46,6 +46,8 @@ The system has three main layers:
 ![Web App Game Details](docs/images/web_app_game_details.png)
 ![Web App Dashboard](docs/images/web_app_dashboard.png)
 
+The games page has a model dropdown (default Tree). It lists only models with published predictions, applies to the games list and the detail modal, and stays in the URL as `?date=…&predictor=…`. Probability-only models such as Rouse show win % only.
+
 ## Prediction Engines
 
 The system runs multiple prediction engines, each taking a different approach to predicting game spreads and winners. All engines generate pre-game predictions that are evaluated against Vegas closing lines.

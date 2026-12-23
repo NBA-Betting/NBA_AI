@@ -102,6 +102,23 @@ def create_app(predictor, *, forecast_runtime=None):
         except (OSError, ValueError, sqlite3.Error):
             return jsonify(error="unavailable"), 503
 
+    def selectable_predictors():
+        """Models the games page may request: configured ones plus Ensemble."""
+        return {*config["predictors"], "Ensemble"}
+
+    @app.route("/predictors")
+    def predictors():
+        """Allowed models that have published predictions, plus the default."""
+        try:
+            with sqlite3.connect(DB_PATH) as db:
+                published = {r[0] for r in db.execute("SELECT DISTINCT predictor FROM Predictions")}
+        except sqlite3.Error:
+            logging.exception("Error listing predictors")
+            published = set()
+        default = app.config["PREDICTOR"]
+        names = (published & selectable_predictors()) | {default}
+        return jsonify({"default": default, "predictors": sorted(names)})
+
     @app.route("/")
     def home():
         """
@@ -125,6 +142,10 @@ def create_app(predictor, *, forecast_runtime=None):
             query_date_str = current_date_str
             query_date = current_date_local
 
+        predictor = request.args.get("predictor")
+        if predictor not in selectable_predictors():
+            predictor = None
+
         query_date_display_str = f"{query_date:%a, %b} {query_date.day}"
         next_date = query_date + timedelta(days=1)
         prev_date = query_date - timedelta(days=1)
@@ -137,6 +158,7 @@ def create_app(predictor, *, forecast_runtime=None):
             query_date_display_str=query_date_display_str,
             prev_date=prev_date_str,
             next_date=next_date_str,
+            query_predictor=predictor or "",
         )
 
     @app.route("/game-dates")
@@ -178,7 +200,9 @@ def create_app(predictor, *, forecast_runtime=None):
             Response: JSON response containing processed game data or error message.
         """
         try:
-            predictor = app.config["PREDICTOR"]
+            predictor = request.args.get("predictor", app.config["PREDICTOR"])
+            if predictor not in selectable_predictors():
+                return jsonify({"error": "Unknown predictor."}), 400
 
             # Determine the type of input (date or game_id)
             if "date" in request.args:

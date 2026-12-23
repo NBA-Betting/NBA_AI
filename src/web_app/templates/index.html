@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% block body_attrs %}data-query-date="{{ query_date_str }}"{% endblock %}
+{% block body_attrs %}data-query-date="{{ query_date_str }}" data-query-predictor="{{ query_predictor }}"{% endblock %}
 
 {% block content %}
 <!-- Date Navigation -->
 <nav aria-label="Date navigation" class="mt-4">
     <div class="date-nav">
-        <a class="date-nav-arrow" href="{{ url_for('home', date=prev_date) }}" aria-label="Previous day">&lt;&lt;</a>
+        <a class="date-nav-arrow" href="{{ url_for('home', date=prev_date, predictor=query_predictor or None) }}" aria-label="Previous day">&lt;&lt;</a>
 
         <!-- Current Date / Calendar Toggle -->
         <div class="date-picker">
@@ -37,7 +37,10 @@
             </div>
         </div>
 
-        <a class="date-nav-arrow" href="{{ url_for('home', date=next_date) }}" aria-label="Next day">&gt;&gt;</a>
+        <a class="date-nav-arrow" href="{{ url_for('home', date=next_date, predictor=query_predictor or None) }}" aria-label="Next day">&gt;&gt;</a>
+    </div>
+    <div class="d-flex justify-content-center mt-2">
+        <select id="predictorSelect" class="form-select form-select-sm w-auto" aria-label="Model"></select>
     </div>
 </nav>
 

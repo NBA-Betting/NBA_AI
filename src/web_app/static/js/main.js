@@ -53,6 +53,56 @@ function showTableMessage(tableBody, colspan, message) {
   tableBody.replaceChildren(row);
 }
 
+/** The model chosen in the dropdown, or the one from the URL before it loads. */
+function selectedPredictor() {
+  return (
+    document.getElementById("predictorSelect")?.value ||
+    document.body.dataset.queryPredictor ||
+    ""
+  );
+}
+
+/** Appends the chosen model to a date link so navigation keeps it. */
+function withPredictor(url) {
+  const predictor = selectedPredictor();
+  return predictor ? `${url}&predictor=${encodeURIComponent(predictor)}` : url;
+}
+
+/**
+ * Fills the model dropdown from /predictors, selecting the URL's model (or
+ * the app default). Changing it updates the URL and reloads the games.
+ */
+function initPredictorSelect() {
+  const select = document.getElementById("predictorSelect");
+  return fetch("/predictors")
+    .then((response) => response.json())
+    .then(({ default: fallback, predictors }) => {
+      select.replaceChildren(
+        ...predictors.map((name) => new Option(name, name)),
+      );
+      const wanted = document.body.dataset.queryPredictor;
+      select.value = predictors.includes(wanted) ? wanted : fallback;
+      select.addEventListener("change", () => {
+        const url = new URL(window.location);
+        url.searchParams.set("predictor", select.value);
+        history.replaceState(null, "", url);
+        fetchAndUpdateGames();
+        // A stale open modal would show another model's numbers
+        const modal = document.getElementById("gameDetailsModal");
+        bootstrap.Modal.getInstance(modal)?.hide();
+        // Date links must carry the new model too
+        document
+          .querySelectorAll("a.date-nav-arrow, #calGrid a")
+          .forEach((a) => {
+            const link = new URL(a.href);
+            link.searchParams.set("predictor", select.value);
+            a.href = link.pathname + link.search;
+          });
+      });
+    })
+    .catch((error) => console.error("Error loading models:", error));
+}
+
 /**
  * Fetches JSON for one or more games from /get-game-data, passing the
  * browser's timezone so times and "Today"/"Tomorrow" are local.
@@ -62,6 +112,7 @@ function showTableMessage(tableBody, colspan, message) {
 function fetchGameData(params) {
   const query = new URLSearchParams({
     ...params,
+    ...(selectedPredictor() && { predictor: selectedPredictor() }),
     user_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   return fetch(`/get-game-data?${query}`).then((response) =>
@@ -489,7 +540,7 @@ function initDatePicker() {
 
       const cell = document.createElement("a");
       cell.className = "date-picker-day";
-      cell.href = `/?date=${dateStr}`;
+      cell.href = withPredictor(`/?date=${dateStr}`);
       cell.textContent = day;
 
       if (gameCount > 0) {
@@ -566,7 +617,7 @@ function initDatePicker() {
     });
 
   document.getElementById("calToday").addEventListener("click", function () {
-    window.location.href = `/?date=${todayStr}`;
+    window.location.href = withPredictor(`/?date=${todayStr}`);
   });
 
   // Close when clicking away or pressing Escape
@@ -593,7 +644,8 @@ function initDatePicker() {
 
 // Initialize event listeners after DOM content is fully loaded
 document.addEventListener("DOMContentLoaded", function () {
-  fetchAndUpdateGames();
+  // Load models first so the first games fetch already uses the selection
+  initPredictorSelect().then(fetchAndUpdateGames);
   initDatePicker();
 
   const tableBody = document.querySelector("#gamesTableBody");
