@@ -17,7 +17,7 @@ overall success. This wrapper keeps logs/ALERTS.log to what needs a person:
 - Once a day, scripts/parity_check.py re-predicts yesterday's games through
   the backtest path and flags engines whose live spreads drifted from it.
 - Alerts append to logs/ALERTS.log AND print to stdout (so they land in the
-  cron log too). A desktop notification is attempted best-effort.
+  cron log too). Nothing is sent anywhere else.
 
 Exit codes: 0 = no new issues, 1 = new/changed issues, 2 = health check
 itself failed to run (also alerts — silence must never look like success).
@@ -253,15 +253,6 @@ def emit_alerts(lines: list[str]):
             f.write(f"{stamp} {line}\n")
     for line in lines:
         print(f"ALERT: {line}")
-    # Best-effort desktop notification; cron usually has no display
-    try:
-        subprocess.run(
-            ["notify-send", "NBA_AI health alert", "\n".join(lines[:5])],
-            timeout=5,
-            capture_output=True,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
 
 
 def main():
