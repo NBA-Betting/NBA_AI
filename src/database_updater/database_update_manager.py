@@ -190,8 +190,8 @@ def update_database(
         ("pre_game", lambda: update_pre_game_data(season, db_path)),
     ]
     if season == determine_current_season():
-        # The schedule API lags behind games in progress
-        steps.insert(2, ("live_status", lambda: sync_live_game_status(db_path)))
+        # Before the schedule, whose postponements must win
+        steps.insert(0, ("live_status", lambda: sync_live_game_status(db_path)))
     if predictor:
         steps.append(
             ("predictions", lambda: update_prediction_data(season, predictor, db_path))
@@ -217,6 +217,17 @@ def update_database(
                 time.sleep(RETRY_WAIT)
     if failed:
         raise RuntimeError(f"Database update steps failed: {', '.join(failed)}")
+
+
+def _any_finished(game_ids, db_path):
+    """Whether any of these games is over (a game just tipped off has no data yet)."""
+    with get_db(db_path) as conn:
+        return any(
+            conn.execute(
+                "SELECT 1 FROM Games WHERE game_id = ? AND status = 3", (game_id,)
+            ).fetchone()
+            for game_id in game_ids
+        )
 
 
 @log_execution_time()
@@ -301,7 +312,7 @@ def update_pbp_data(season, db_path=DB_PATH, chunk_size=100):
     _validate_pbp(game_ids, db_path, suppress_no_final_state=True)
 
     # A game or two missing waits for the next run; all of them is a failure
-    if not games_saved:
+    if not games_saved and _any_finished(game_ids, db_path):
         raise RuntimeError(f"No play-by-play for any of {total_games} games")
 
 
@@ -527,7 +538,7 @@ def update_boxscore_data(season, db_path=DB_PATH, chunk_size=30):
     )
     stage_logger.log_complete()
 
-    if not games_saved:
+    if not games_saved and _any_finished(game_ids, db_path):
         raise RuntimeError(f"No box scores for any of {total_games} games")
 
 
