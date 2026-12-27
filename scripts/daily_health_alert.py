@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Run the health check and alert only on NEW or CHANGED issues.
+Run the health check and alert only on issues that did not fix themselves.
 
 The May 2026 finalization bug went unnoticed for a month because the pipeline
 logged the same warning every day into a log nobody reads, while reporting
-overall success. This wrapper makes regressions loud without daily noise:
+overall success. This wrapper keeps logs/ALERTS.log to what needs a person:
 
 - Runs `src.health_check --skip-pipeline --json` for the given season.
 - Compares against the previous run's state (data/collection_state/health_state.json).
-- Criticals always alert. Warnings alert only when the check is newly
-  failing or its value changed since the last run (for completeness
-  checks, the shortfall: expected - actual).
-- Pipeline runs (PipelineRuns) since the last check that ended with errors,
-  or never finished, always alert: the orchestrator's own failures are
-  otherwise only in the cron log. So does a weekly backup older than 8 days.
+- An issue alerts once it is still there on the following run. After that,
+  criticals repeat weekly, and any issue alerts again when its value changes
+  (for completeness checks, the shortfall: expected - actual).
+- A pipeline run (PipelineRuns) that ended with errors or never finished is
+  reported when the next run of its type didn't succeed either, once per
+  streak. A monthly backup older than 35 days always alerts.
 - Once a day, scripts/parity_check.py re-predicts yesterday's games through
   the backtest path and flags engines whose live spreads drifted from it.
 - Alerts append to logs/ALERTS.log AND print to stdout (so they land in the
@@ -81,10 +81,10 @@ def find_new_issues(report: dict, prev_state: dict) -> tuple[list[str], dict]:
     """
     Return (alert lines, alert timestamps to carry into saved state).
 
-    Warnings alert when newly failing or when their value changes. Criticals
-    alert when new/changed, then remind weekly while unresolved — daily
-    repeats of a known issue train the reader to ignore alerts, but a stuck
-    critical must not go permanently silent either.
+    A new issue gets one more run to fix itself, then alerts. After that,
+    warnings alert when their value changes; criticals also remind weekly
+    while unresolved — daily repeats of a known issue train the reader to
+    ignore alerts, but a stuck critical must not go permanently silent either.
     """
     prev_issues = prev_state.get("issues", {})
     now = datetime.now()
@@ -96,28 +96,22 @@ def find_new_issues(report: dict, prev_state: dict) -> tuple[list[str], dict]:
             continue
         key = issue_key(r)
         prev = prev_issues.get(key)
+        if prev is None:
+            continue  # first sighting: the next run may fix it
         # State saved before "value" existed: treat as unchanged, not new
-        changed = (
-            prev is not None
-            and "value" in prev
-            and _changed(prev["value"], _tracked_value(r))
-        )
-        prev_alert = _parse_dt(prev.get("alerted_at")) if prev else None
-        stale = prev_alert is None or (now - prev_alert).days >= CRITICAL_REMINDER_DAYS
-        if status == "critical":
-            if prev is None or changed:
-                tag = "CRITICAL"
-            elif stale:
-                tag = "CRITICAL (still unresolved)"
-            else:
-                alerted_at[key] = prev.get("alerted_at")
-                continue
-        elif prev is None:
+        changed = "value" in prev and _changed(prev["value"], _tracked_value(r))
+        prev_alert = _parse_dt(prev.get("alerted_at"))
+        if status == "critical" and (prev_alert is None or changed):
+            tag = "CRITICAL"
+        elif status == "critical" and (now - prev_alert).days >= CRITICAL_REMINDER_DAYS:
+            tag = "CRITICAL (still unresolved)"
+        elif prev_alert is None:
             tag = "NEW WARNING"
-        elif changed:
+        elif status == "warn" and changed:
             tag = "CHANGED"
         else:
-            continue  # known, stable warning — stay quiet
+            alerted_at[key] = prev.get("alerted_at")
+            continue  # known and stable — stay quiet
         alerts.append(f"[{tag}] {key}: {r.get('message')}")
         alerted_at[key] = now.isoformat()
     return alerts, alerted_at
@@ -148,8 +142,6 @@ def _changed(prev_actual, curr_actual) -> bool:
         return str(curr_actual) != str(prev_actual)
 
 
-# A run still marked running after this long crashed or hung
-RUN_STUCK_AFTER = timedelta(hours=3)
 # The full-DB backup (scripts/backup_full_db.py, monthly)
 BACKUP_DIR = PROJECT_ROOT / "data" / "backups"
 BACKUP_MAX_AGE = timedelta(days=35)
@@ -169,26 +161,34 @@ def backup_alerts() -> list[str]:
 def pipeline_run_alerts(last_seen: str | None) -> tuple[list[str], str | None]:
     """
     Alerts for pipeline runs started after `last_seen` (PipelineRuns
-    started_at, UTC) that ended with errors or never finished. Returns
-    (alert lines, newest started_at checked).
+    started_at, UTC) that ended with errors or never finished, if the next run
+    of the same type didn't succeed either: one alert per streak. A failure
+    with no later run yet is left for the next check. Returns (alert lines,
+    newest started_at checked).
     """
     with sqlite3.connect(DB_PATH) as conn:
         rows = conn.execute(
             "SELECT run_type, started_at, status, errors FROM PipelineRuns"
-            " WHERE started_at > ? ORDER BY started_at",
-            (last_seen or "",),
+            " ORDER BY started_at"
         ).fetchall()
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     alerts, newest = [], last_seen
-    for run_type, started_at, status, errors in rows:
-        if status == "running":
-            started = datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S")
-            if now - started < RUN_STUCK_AFTER:
-                break  # still going: check it again next time
-            alerts.append(f"[CRITICAL] pipeline/{run_type}: started {started_at} UTC, never finished")
-        elif status != "success":
-            detail = "; ".join(json.loads(errors or "[]")) or "no error recorded"
-            alerts.append(f"[CRITICAL] pipeline/{run_type} {status} ({started_at} UTC): {detail}")
+    for i, (run_type, started_at, status, errors) in enumerate(rows):
+        if started_at <= (last_seen or ""):
+            continue
+        if status != "success":
+            later = [r[2] for r in rows[i + 1 :] if r[0] == run_type]
+            if later in ([], ["running"]):
+                break  # the next run hasn't had its chance: check again next time
+            earlier = [r[2] for r in rows[:i] if r[0] == run_type]
+            in_streak = earlier and earlier[-1] != "success"
+            if later[0] != "success" and not in_streak:
+                detail = "; ".join(json.loads(errors or "[]")) or "no error recorded"
+                if status == "running":
+                    detail = "never finished"
+                alerts.append(
+                    f"[CRITICAL] pipeline/{run_type} {status} ({started_at} UTC),"
+                    f" and the next run failed too: {detail}"
+                )
         newest = started_at
     return alerts, newest
 

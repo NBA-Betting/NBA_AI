@@ -29,6 +29,7 @@ Usage:
 
 import argparse
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 from tqdm import tqdm
@@ -47,7 +48,7 @@ from src.database_updater.prior_states import (
     determine_prior_states_needed,
     load_prior_states,
 )
-from src.database_updater.schedule import update_schedule
+from src.database_updater.schedule import sync_live_game_status, update_schedule
 from src.logging_config import setup_logging
 from src.predictions.features import create_feature_sets, save_feature_sets
 from src.predictions.prediction_manager import make_pre_game_predictions
@@ -55,6 +56,12 @@ from src.utils import log_execution_time, lookup_basic_game_info
 
 # Configuration
 DB_PATH = config["database"]["path"]
+# A failed update step is retried within the run: up to twice, a minute apart,
+# spending at most RETRY_BUDGET seconds per run. What still fails waits for the
+# next scheduled run, which fetches whatever is missing.
+RETRY_WAIT = 60
+RETRY_BUDGET = 300
+STEP_RETRIES = 2
 # An unfinished game this old no longer holds back its teams' later games
 BLOCKING_STALE_DAYS = 3
 # A game's PBP and box score are finalized (never refetched) no sooner than
@@ -166,10 +173,10 @@ def update_database(
     except Exception:
         pass  # Don't let the estimate check block the actual update
 
-    # Steps run in order; a failing step is logged and the rest still run
+    # Steps run in order; a step that keeps failing is logged and the rest still run
     # (later steps work from what is already in the DB), then the failure is raised.
     steps = [
-        ("schedule", lambda: update_schedule(season)),
+        ("schedule", lambda: update_schedule(season, db_path)),
         ("players", lambda: update_players(db_path)),
         # Phase5 inputs: current-season head coaches, missing player attributes
         ("coaches", lambda: update_coaches(season, db_path)),
@@ -182,18 +189,32 @@ def update_database(
         # Prior states and feature sets
         ("pre_game", lambda: update_pre_game_data(season, db_path)),
     ]
+    if season == determine_current_season():
+        # The schedule API lags behind games in progress
+        steps.insert(2, ("live_status", lambda: sync_live_game_status(db_path)))
     if predictor:
         steps.append(
             ("predictions", lambda: update_prediction_data(season, predictor, db_path))
         )
 
     failed = []
+    retry_left = RETRY_BUDGET
     for name, step in steps:
-        try:
-            step()
-        except Exception as e:
-            logging.error(f"Database update step '{name}' failed: {e}")
-            failed.append(name)
+        for attempt in range(STEP_RETRIES + 1):
+            started = time.monotonic()
+            try:
+                step()
+                break
+            except Exception as e:
+                # Assume a retry takes as long as this attempt did
+                cost = RETRY_WAIT + time.monotonic() - started
+                if attempt == STEP_RETRIES or cost > retry_left:
+                    logging.error(f"Database update step '{name}' failed: {e}")
+                    failed.append(name)
+                    break
+                retry_left -= cost
+                logging.warning(f"Step '{name}' failed, retrying in {RETRY_WAIT}s: {e}")
+                time.sleep(RETRY_WAIT)
     if failed:
         raise RuntimeError(f"Database update steps failed: {', '.join(failed)}")
 
@@ -241,6 +262,7 @@ def update_pbp_data(season, db_path=DB_PATH, chunk_size=100):
     total_added = 0
     total_updated = 0
     total_unchanged = 0
+    games_saved = 0
 
     for i in range(0, total_games, chunk_size):
         chunk_game_ids = game_ids[i : i + chunk_size]
@@ -250,6 +272,7 @@ def update_pbp_data(season, db_path=DB_PATH, chunk_size=100):
                 chunk_game_ids, pbp_endpoint="both", stage_logger=stage_logger
             )
             counts = save_pbp(pbp_data, db_path)
+            games_saved += sum(1 for actions in pbp_data.values() if actions)
 
             total_added += counts["added"]
             total_updated += counts["updated"]
@@ -276,6 +299,10 @@ def update_pbp_data(season, db_path=DB_PATH, chunk_size=100):
 
     # Validate PBP data (suppress NO_FINAL_STATE since GameStates haven't been created yet)
     _validate_pbp(game_ids, db_path, suppress_no_final_state=True)
+
+    # A game or two missing waits for the next run; all of them is a failure
+    if not games_saved:
+        raise RuntimeError(f"No play-by-play for any of {total_games} games")
 
 
 @log_execution_time()
@@ -448,6 +475,7 @@ def update_boxscore_data(season, db_path=DB_PATH, chunk_size=30):
 
     total_added = 0
     total_updated = 0
+    games_saved = 0
 
     for i in range(0, total_games, chunk_size):
         chunk_game_ids = game_ids[i : i + chunk_size]
@@ -460,6 +488,7 @@ def update_boxscore_data(season, db_path=DB_PATH, chunk_size=30):
                 db_path=db_path,
             )
             counts = save_boxscores(boxscore_data, db_path)
+            games_saved += sum(1 for p, t in boxscore_data.values() if p or t)
 
             total_added += counts["added"]
             total_updated += counts["updated"]
@@ -497,6 +526,9 @@ def update_boxscore_data(season, db_path=DB_PATH, chunk_size=30):
         added=total_added, updated=total_updated, removed=0, total=total_games
     )
     stage_logger.log_complete()
+
+    if not games_saved:
+        raise RuntimeError(f"No box scores for any of {total_games} games")
 
 
 @log_execution_time()
@@ -796,7 +828,7 @@ def update_injury_data(season, db_path=DB_PATH):
 
     except Exception as e:
         logging.error(f"Error collecting NBA Official injury data: {e}")
-        stage_logger.log_complete()
+        raise
 
 
 @log_execution_time()

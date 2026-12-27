@@ -295,8 +295,15 @@ def sync_live_game_status(db_path=DB_PATH):
         return updated_count
 
     except Exception as e:
-        logging.warning(f"Could not sync live scoreboard: {e}")
-        return 0
+        raise RuntimeError(f"Could not sync live scoreboard: {e}") from e
+
+
+def get_season_game_count(season, db_path=DB_PATH):
+    """Number of games stored for a season."""
+    with get_db(db_path) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM Games WHERE season = ?", (season,)
+        ).fetchone()[0]
 
 
 @log_execution_time()
@@ -317,11 +324,6 @@ def update_schedule(season="Current", db_path=DB_PATH, force=False):
 
     stage_logger = StageLogger("Schedule")
 
-    # Always sync live game status for current season (fast, no caching issues)
-    current_season = determine_current_season()
-    if season == current_season:
-        sync_live_game_status(db_path)
-
     # Check if update is needed (unless forced)
     if not force and not _should_update_schedule(season, db_path):
         last_update, is_finalized = _get_schedule_cache_info(season, db_path)
@@ -333,6 +335,8 @@ def update_schedule(season="Current", db_path=DB_PATH, force=False):
         return
 
     games = fetch_schedule(season, stage_logger)
+    if not games and get_season_game_count(season, db_path):
+        raise RuntimeError(f"Schedule for {season} came back empty")
     saved = save_schedule(games, season, db_path, stage_logger)
     if games and not saved:
         raise RuntimeError(f"Fetched schedule for {season} was not saved")

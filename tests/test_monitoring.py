@@ -19,7 +19,8 @@ alert = load_script("daily_health_alert")
 
 
 # ---------------------------------------------------------------------------
-# Health-check warnings: alert when new or when the shortfall changes
+# Health-check warnings: alert when still there on the next run, or when the
+# shortfall changes
 # ---------------------------------------------------------------------------
 
 
@@ -35,22 +36,37 @@ def coverage_warning(expected, actual):
 
 
 KEY = "Predictions/predictions_Phase3"
+ALERTED = "2026-10-01T07:00:00"
 
 
 @pytest.mark.parametrize(
     "prev, result, alerts",
     [
-        ({}, coverage_warning(200, 150), ["NEW WARNING"]),
+        # First sighting: the next run may fix it
+        ({}, coverage_warning(200, 150), []),
+        (
+            {KEY: {"status": "warn", "value": 50.0, "alerted_at": None}},
+            coverage_warning(200, 150),
+            ["NEW WARNING"],
+        ),
         # Known gap, more games played: shortfall unchanged, stay quiet
-        ({KEY: {"status": "warn", "value": 45.0}}, coverage_warning(300, 255), []),
+        (
+            {KEY: {"status": "warn", "value": 45.0, "alerted_at": ALERTED}},
+            coverage_warning(300, 255),
+            [],
+        ),
         # Gap grew: a predictor is failing
         (
-            {KEY: {"status": "warn", "value": 45.0}},
+            {KEY: {"status": "warn", "value": 45.0, "alerted_at": ALERTED}},
             coverage_warning(300, 250),
             ["CHANGED"],
         ),
         # State saved before shortfalls were tracked: no false alarm
-        ({KEY: {"status": "warn", "actual": 100}}, coverage_warning(300, 250), []),
+        (
+            {KEY: {"status": "warn", "actual": 100, "alerted_at": ALERTED}},
+            coverage_warning(300, 250),
+            [],
+        ),
     ],
 )
 def test_warnings_alert_on_new_or_changed_shortfall(prev, result, alerts):
@@ -81,17 +97,24 @@ def add_run(path, started_at, status, errors="[]"):
         )
 
 
-def test_failed_and_stuck_pipeline_runs_alert_once(runs_db):
-    add_run(runs_db, "2026-10-08 14:00:00", "success")
+def test_failed_run_fixed_by_the_next_one_stays_quiet(runs_db):
+    seen = "2026-10-08 00:00:00"
     add_run(runs_db, "2026-10-09 14:00:00", "partial", '["database_update: boom"]')
-    add_run(runs_db, "2026-10-10 03:00:00", "running")  # long dead
+    # No later run yet: neither reported nor marked as checked
+    assert alert.pipeline_run_alerts(seen) == ([], seen)
+    add_run(runs_db, "2026-10-09 22:00:00", "success")
+    assert alert.pipeline_run_alerts(seen) == ([], "2026-10-09 22:00:00")
 
-    lines, last = alert.pipeline_run_alerts("2026-10-08 00:00:00")
-    assert len(lines) == 2
-    assert "database_update: boom" in lines[0]
-    assert "never finished" in lines[1]
-    # Already reported runs aren't reported again
-    assert alert.pipeline_run_alerts(last) == ([], last)
+
+def test_failure_streak_alerts_once(runs_db):
+    seen = "2026-10-08 00:00:00"
+    add_run(runs_db, "2026-10-09 14:00:00", "partial", '["database_update: boom"]')
+    add_run(runs_db, "2026-10-09 22:00:00", "partial", '["database_update: boom"]')
+    lines, seen = alert.pipeline_run_alerts(seen)
+    assert len(lines) == 1 and "database_update: boom" in lines[0]
+    add_run(runs_db, "2026-10-10 14:00:00", "running")  # died
+    add_run(runs_db, "2026-10-10 22:00:00", "success")
+    assert alert.pipeline_run_alerts(seen) == ([], "2026-10-10 22:00:00")
 
 
 def test_run_still_in_progress_is_checked_again_later(runs_db):
