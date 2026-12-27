@@ -333,7 +333,10 @@ def update_schedule(season="Current", db_path=DB_PATH, force=False):
         return
 
     games = fetch_schedule(season, stage_logger)
-    if save_schedule(games, season, db_path, stage_logger):
+    saved = save_schedule(games, season, db_path, stage_logger)
+    if games and not saved:
+        raise RuntimeError(f"Fetched schedule for {season} was not saved")
+    if saved:
         # Update cache on successful save
         _update_schedule_cache(season, db_path)
 
@@ -351,7 +354,10 @@ def fetch_schedule(season, stage_logger=None):
     stage_logger (StageLogger): Optional logger to track API calls.
 
     Returns:
-    list: A list of dictionaries, each containing details of a game. If the request fails or the data is corrupted, an empty list is returned.
+    list: A list of dictionaries, each containing details of a game. Empty if the season is not published yet.
+
+    Raises:
+    RuntimeError: If the request fails or the data is corrupted, so the pipeline reports the failure.
     """
     api_season = season[:5] + season[-2:]
     endpoint = NBA_API_BASE_URL.format(season=api_season)
@@ -366,8 +372,7 @@ def fetch_schedule(season, stage_logger=None):
             stage_logger.log_api_call()
 
     except requests.exceptions.RequestException as e:
-        logging.error(f"Error fetching schedule for {season}: {e}")
-        return []
+        raise RuntimeError(f"Error fetching schedule for {season}: {e}") from e
 
     try:
         game_dates = response.json()["leagueSchedule"]["gameDates"]
@@ -413,8 +418,7 @@ def fetch_schedule(season, stage_logger=None):
         return all_games
 
     except (KeyError, TypeError, ValueError) as e:  # ValueError: non-JSON reply
-        logging.error(f"Error processing schedule data for {season}: {e}")
-        return []
+        raise RuntimeError(f"Error processing schedule data for {season}: {e}") from e
 
 
 @log_execution_time()

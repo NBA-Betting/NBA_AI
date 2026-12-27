@@ -187,9 +187,8 @@ def update_players(db_path=DB_PATH):
     players_data = fetch_players(stage_logger)
 
     if not players_data:
-        logging.warning("No player data fetched")
-        stage_logger.log_complete()
-        return {"added": 0, "updated": 0, "total": 0}
+        # fetch_players logged the cause; raise so the pipeline reports the failure
+        raise RuntimeError("No player data fetched from the NBA API")
 
     # Save to database and get counts
     counts = save_players(players_data, db_path, stage_logger)
