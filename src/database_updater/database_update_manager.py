@@ -219,12 +219,15 @@ def update_database(
         raise RuntimeError(f"Database update steps failed: {', '.join(failed)}")
 
 
-def _any_finished(game_ids, db_path):
-    """Whether any of these games is over (a game just tipped off has no data yet)."""
+def _any_settled(game_ids, db_path):
+    """Whether any of these games ended long enough ago that its data must be out
+    (the NBA can publish a box score some time after the final)."""
     with get_db(db_path) as conn:
         return any(
             conn.execute(
-                "SELECT 1 FROM Games WHERE game_id = ? AND status = 3", (game_id,)
+                "SELECT 1 FROM Games WHERE game_id = ? AND status = 3"
+                " AND date_time_utc <= ?",
+                (game_id, _settled_before()),
             ).fetchone()
             for game_id in game_ids
         )
@@ -312,7 +315,7 @@ def update_pbp_data(season, db_path=DB_PATH, chunk_size=100):
     _validate_pbp(game_ids, db_path, suppress_no_final_state=True)
 
     # A game or two missing waits for the next run; all of them is a failure
-    if not games_saved and _any_finished(game_ids, db_path):
+    if not games_saved and _any_settled(game_ids, db_path):
         raise RuntimeError(f"No play-by-play for any of {total_games} games")
 
 
@@ -538,7 +541,7 @@ def update_boxscore_data(season, db_path=DB_PATH, chunk_size=30):
     )
     stage_logger.log_complete()
 
-    if not games_saved and _any_finished(game_ids, db_path):
+    if not games_saved and _any_settled(game_ids, db_path):
         raise RuntimeError(f"No box scores for any of {total_games} games")
 
 
